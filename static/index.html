@@ -1088,14 +1088,18 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
         <label>Employee ID <input id="nu-employee-id"></label>
         <label>Email <input id="nu-email" type="email"></label>
         <label>Designation <input id="nu-designation"></label>
-        <label>Project <select id="nu-project" onchange="populateReportingManagerDropdown(document.getElementById('nu-reporting-manager').value)"></select></label>
+        <label>Project <select id="nu-project" onchange="populateReportingManagerDropdown(document.getElementById('nu-reporting-manager').value); populateUserProcesses()"></select></label>
         <label>Department <select id="nu-department" onchange="populateSubDept('')"></select></label>
         <label>Sub department (Ctrl/Cmd-click for multiple)
-          <select id="nu-subdept" multiple size="4" onchange="populateReportingManagerDropdown(document.getElementById('nu-reporting-manager').value)"></select>
+          <select id="nu-subdept" multiple size="4" onchange="populateReportingManagerDropdown(document.getElementById('nu-reporting-manager').value); populateUserProcesses()"></select>
         </label>
         <label><span id="nu-rm-label">Reporting Manager</span>
           <select id="nu-reporting-manager"></select>
           <span id="nu-rm-hint" style="font-size:11px; color:#667;"></span>
+        </label>
+        <label>Processes (Ctrl/Cmd-click for multiple)
+          <select id="nu-processes" multiple size="5"></select>
+          <span id="nu-proc-hint" style="font-size:11px; color:#667;"></span>
         </label>
         <label>Shift <select id="nu-shift"><option value="">(not set)</option>
           <option>Day Shift (08:00 AM - 05:00 PM)</option><option>Day Shift (09:00 AM - 06:00 PM)</option>
@@ -1111,9 +1115,6 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
         <label>Date of Joining <input id="nu-doj" type="date"></label>
         <label>Anniversary Date <input id="nu-anniversary" type="date"></label>
       </div>
-      <label>Processes (Ctrl/Cmd-click for multiple)
-        <select id="nu-processes" multiple size="5"></select>
-      </label>
       <div style="margin-top:12px;">
         <button class="action-btn" id="user-form-submit-btn" onclick="saveUser()">Create User</button>
         <button class="action-btn" id="user-form-cancel-btn" style="background:#888;" onclick="cancelEditUser()">Clear</button>
@@ -1128,6 +1129,9 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
       <div class="form-grid">
         <label>Process Name <input id="np-name"></label>
         <label>Daily Target <input id="np-daily-target" type="number" min="0"></label>
+        <label>Project <select id="np-project"></select></label>
+        <label>Department <select id="np-dept" onchange="fillProcOrg(null, null, '')"></select></label>
+        <label>Sub department <select id="np-sub"></select></label>
       </div>
       <div style="margin-top:12px;">
         <button class="action-btn" id="process-form-submit-btn" onclick="saveProcess()">Create Process</button>
@@ -7317,13 +7321,7 @@ async function showAdminView() {
 
   const procRes = await authFetch("/processes");
   if (procRes.ok) allProcesses = await procRes.json();
-  const procSel = document.getElementById("nu-processes");
-  procSel.innerHTML = "";
-  allProcesses.forEach(p => {
-    const opt = document.createElement("option");
-    opt.value = p.id; opt.textContent = p.name;
-    procSel.appendChild(opt);
-  });
+  populateUserProcesses([]);
   cancelEditProcess();
   renderProcessList();
 
@@ -7445,6 +7443,18 @@ function populateSubDept(sub) {
     : `<option value="" disabled>${dep ? "(none for this department)" : "(choose a department first)"}</option>`;
   el.disabled = !subs.length;
   populateReportingManagerDropdown(document.getElementById("nu-reporting-manager").value);
+  populateUserProcesses();
+}
+// Processes offered = those of the chosen Project / Department / Sub department. Nothing chosen = all. Already-ticked ones stay.
+function populateUserProcesses(forceSelected) {
+  const sel = document.getElementById("nu-processes"); if (!sel) return;
+  const keep = new Set(forceSelected || Array.from(sel.selectedOptions).map(o => parseInt(o.value)));
+  const pj = document.getElementById("nu-project").value, dp = document.getElementById("nu-department").value;
+  const sb = getSubDepts().split(", ").filter(Boolean);
+  const list = (allProcesses || []).filter(p => keep.has(p.id) || ((!pj || p.project === pj) && (!dp || p.department === dp) && (!sb.length || sb.includes(p.sub_department))));
+  sel.innerHTML = list.map(p => `<option value="${p.id}" ${keep.has(p.id) ? "selected" : ""}>${_esc(p.name)}${p.sub_department ? " \u2013 " + _esc(p.sub_department) : ""}</option>`).join("");
+  const h = document.getElementById("nu-proc-hint");
+  if (h) h.textContent = (pj || dp || sb.length) ? list.length + " process(es) in " + [pj, dp, sb.join(" + ")].filter(Boolean).join(" / ") : "Choose Project / Department / Sub department to narrow the list";
 }
 function getSubDepts() { return Array.from(document.getElementById("nu-subdept").selectedOptions).map(o => o.value).filter(Boolean).join(", "); }
 function onUserRoleChange() { populateReportingManagerDropdown(""); }
@@ -7455,7 +7465,7 @@ function clearUserForm() {
   document.getElementById("nu-role").value = "colleague";
   fillOrgSelects("", "", ""); populateReportingManagerDropdown("");
   document.getElementById("nu-employment-status").value = "Active";
-  Array.from(document.getElementById("nu-processes").options).forEach(o => o.selected = false);
+  populateUserProcesses([]);
 }
 
 function editUser(userId) {
@@ -7476,10 +7486,8 @@ function editUser(userId) {
   document.getElementById("nu-dob").value = u.dob || "";
   document.getElementById("nu-doj").value = u.doj || "";
   document.getElementById("nu-anniversary").value = u.anniversary_date || "";
-  const currentProcessIds = (u.processes || []).map(p => p.id);
-  Array.from(document.getElementById("nu-processes").options).forEach(o => {
-    o.selected = currentProcessIds.includes(parseInt(o.value));
-  });
+  window._editProcIds = (u.processes || []).map(p => p.id);
+  populateUserProcesses(window._editProcIds);
   document.getElementById("user-form-heading").textContent = `Edit User: ${u.full_name}`;
   document.getElementById("user-form-submit-btn").textContent = "Update User";
   document.getElementById("user-form-cancel-btn").style.display = "inline-block";
@@ -7591,19 +7599,30 @@ async function resetUserPassword(userId) {
 // ---------------------------------------------------------------------
 
 function renderProcessList() {
-  let html = "<table><thead><tr><th>Name</th><th>Daily Target</th><th>Action</th></tr></thead><tbody>";
+  let html = "<table><thead><tr><th>Name</th><th>Project</th><th>Department</th><th>Sub department</th><th>Daily Target</th><th>Action</th></tr></thead><tbody>";
   allProcesses.forEach(p => {
-    html += `<tr><td>${p.name}</td><td>${p.daily_target ?? ""}</td>`;
+    html += `<tr><td>${p.name}</td><td>${_esc(p.project || "")}</td><td>${_esc(p.department || "")}</td><td>${_esc(p.sub_department || "")}</td><td>${p.daily_target ?? ""}</td>`;
     html += `<td><button class="action-btn" onclick="editProcess(${p.id})">Edit</button></td></tr>`;
   });
   html += "</tbody></table>";
   document.getElementById("process-list").innerHTML = html;
 }
 
+async function fillProcOrg(proj, dept, sub) {
+  const o = await loadOrgOptions();
+  const pe = document.getElementById("np-project"), de = document.getElementById("np-dept"), se = document.getElementById("np-sub");
+  if (proj !== null) { pe.innerHTML = '<option value="">(choose)</option>' + o.projects.map(x => `<option ${x === proj ? "selected" : ""}>${_esc(x)}</option>`).join(""); }
+  if (dept !== null) { de.innerHTML = '<option value="">(choose)</option>' + o.departments.map(d => `<option ${d.name === dept ? "selected" : ""}>${_esc(d.name)}</option>`).join(""); }
+  const d = o.departments.find(x => x.name === de.value);
+  const subs = d ? d.sub_departments : [];
+  se.innerHTML = subs.length ? '<option value="">(choose)</option>' + subs.map(x => `<option ${x === sub ? "selected" : ""}>${_esc(x)}</option>`).join("") : `<option value="">${de.value ? "(none for this department)" : "(choose a department first)"}</option>`;
+  se.disabled = !subs.length;
+}
 function editProcess(processId) {
   const p = allProcesses.find(x => x.id === processId);
   if (!p) return;
   editingProcessId = processId;
+  fillProcOrg(p.project || "", p.department || "", p.sub_department || "");
   document.getElementById("np-name").value = p.name;
   document.getElementById("np-daily-target").value = p.daily_target ?? "";
   document.getElementById("process-form-heading").textContent = `Edit Process: ${p.name}`;
@@ -7614,6 +7633,7 @@ function editProcess(processId) {
 
 function cancelEditProcess() {
   editingProcessId = null;
+  fillProcOrg("", "", "");
   document.getElementById("np-name").value = "";
   document.getElementById("np-daily-target").value = "";
   document.getElementById("process-form-heading").textContent = "Create Process";
@@ -7627,6 +7647,9 @@ async function saveProcess() {
   const payload = {
     name: name,
     daily_target: targetRaw === "" ? null : parseInt(targetRaw),
+    project: document.getElementById("np-project").value || null,
+    department: document.getElementById("np-dept").value || null,
+    sub_department: document.getElementById("np-sub").value || null,
   };
   if (!payload.name) {
     alert("Process name is required.");
@@ -7660,15 +7683,7 @@ async function saveProcess() {
   cancelEditProcess();
   const procRes = await authFetch("/processes");
   if (procRes.ok) allProcesses = await procRes.json();
-  const procSel = document.getElementById("nu-processes");
-  const previouslySelected = Array.from(procSel.selectedOptions).map(o => o.value);
-  procSel.innerHTML = "";
-  allProcesses.forEach(p => {
-    const opt = document.createElement("option");
-    opt.value = p.id; opt.textContent = p.name;
-    opt.selected = previouslySelected.includes(String(p.id));
-    procSel.appendChild(opt);
-  });
+  populateUserProcesses();
   renderProcessList();
 }
 
