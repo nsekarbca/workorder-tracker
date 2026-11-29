@@ -30,6 +30,10 @@ class Process(Base):
     # Admin. Purely informational at this stage — nullable so existing
     # processes (and newly-created ones left blank) don't require a value.
     daily_target = Column(Integer, nullable=True)
+    # Where the process sits in the organisation (a user's Processes list is filtered by these).
+    project = Column(String, nullable=True)
+    department = Column(String, nullable=True)
+    sub_department = Column(String, nullable=True)
 
     users = relationship("User", secondary=user_process_association, back_populates="processes")
 

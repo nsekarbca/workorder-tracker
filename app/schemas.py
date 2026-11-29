@@ -109,6 +109,9 @@ class ProcessOut(BaseModel):
     id: int
     name: str
     daily_target: Optional[int] = None
+    project: Optional[str] = None
+    department: Optional[str] = None
+    sub_department: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -118,12 +121,18 @@ class ProcessOut(BaseModel):
 class ProcessCreate(BaseModel):
     name: str
     daily_target: Optional[int] = None
+    project: Optional[str] = None
+    department: Optional[str] = None
+    sub_department: Optional[str] = None
 
 
 # Super-Admin-only: edit an existing process's name and/or daily target.
 class ProcessUpdate(BaseModel):
     name: str
     daily_target: Optional[int] = None
+    project: Optional[str] = None
+    department: Optional[str] = None
+    sub_department: Optional[str] = None
 
 
 class ProfileDatesUpdate(BaseModel):

@@ -49,6 +49,9 @@ TEAM_FOR_CATEGORY = {
 }
 
 _ADDED_COLUMNS = [
+    ("processes", "project", "VARCHAR"),
+    ("processes", "department", "VARCHAR"),
+    ("processes", "sub_department", "VARCHAR"),
     ("users", "project", "VARCHAR"),
     ("users", "department", "VARCHAR"),
     ("users", "sub_department", "VARCHAR"),
@@ -101,6 +104,19 @@ def _ensure_added_columns():
 
 
 _ensure_added_columns()
+
+
+def _backfill_process_org():
+    """Processes that existed before Project / Department were introduced all belong to EMHM > Cash Management > Payment Posting."""
+    try:
+        with engine.begin() as conn:
+            conn.execute(sa_text("UPDATE processes SET project = 'EMHM', department = 'Cash Management', sub_department = 'Payment Posting' "
+                                 "WHERE project IS NULL AND department IS NULL AND sub_department IS NULL"))
+    except Exception as exc:
+        print(f"[startup] could not set the default Project / Department on processes: {exc}")
+
+
+_backfill_process_org()
 
 # Indexes on the columns every queue / dashboard query filters by. IF NOT EXISTS makes this safe on
 # every start (SQLite and PostgreSQL); a failure never blocks startup.
@@ -354,7 +370,7 @@ def bootstrap_and_seed():
     try:
         for name in models.PROCESS_NAMES:
             if not db.query(models.Process).filter(models.Process.name == name).first():
-                db.add(models.Process(name=name))
+                db.add(models.Process(name=name, project="EMHM", department="Cash Management", sub_department="Payment Posting"))
         db.commit()
 
         # One-time starting client list (only when the clients table is empty).
@@ -5328,6 +5344,20 @@ def list_all_processes(
     return db.query(models.Process).order_by(models.Process.name.asc()).all()
 
 
+def _validate_process_org(payload):
+    proj, dept, sub = (payload.project or "").strip(), (payload.department or "").strip(), (payload.sub_department or "").strip()
+    if proj not in ORG_PROJECTS:
+        raise HTTPException(status_code=400, detail="Choose the Project this process belongs to")
+    if dept not in ORG_DEPARTMENTS:
+        raise HTTPException(status_code=400, detail="Choose the Department this process belongs to")
+    subs = ORG_DEPARTMENTS[dept]
+    if subs and sub not in subs:
+        raise HTTPException(status_code=400, detail="Choose the Sub department (" + ", ".join(subs) + ")")
+    if not subs:
+        sub = ""
+    return proj, dept, (sub or None)
+
+
 @app.post("/processes", response_model=schemas.ProcessOut)
 def create_process(
     payload: schemas.ProcessCreate,
@@ -5344,7 +5374,8 @@ def create_process(
         raise HTTPException(status_code=400, detail="Process name is required")
     if db.query(models.Process).filter(models.Process.name == name).first():
         raise HTTPException(status_code=400, detail="A process with that name already exists")
-    process = models.Process(name=name, daily_target=payload.daily_target)
+    proj, dept, sub = _validate_process_org(payload)
+    process = models.Process(name=name, daily_target=payload.daily_target, project=proj, department=dept, sub_department=sub)
     db.add(process)
     db.commit()
     db.refresh(process)
@@ -5372,6 +5403,7 @@ def update_process(
     )
     if duplicate:
         raise HTTPException(status_code=400, detail="A process with that name already exists")
+    process.project, process.department, process.sub_department = _validate_process_org(payload)
     process.name = name
     process.daily_target = payload.daily_target
     db.commit()
