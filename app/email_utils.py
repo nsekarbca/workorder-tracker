@@ -60,7 +60,7 @@ def _note(ok: bool, err: str = ""):
         last_result["ok_at"] = now
 
 
-def send_email(to_email: str, subject: str, body: str, html: str = None) -> bool:
+def send_email(to_email: str, subject: str, body: str, html: str = None, attachments: list = None) -> bool:
     """Best-effort send. Returns True on success, False if not configured or if sending failed — never raises.
     The reason for a failure is kept in email_utils.last_error. Pass html for a formatted version (body stays as the plain-text part)."""
     global last_error
@@ -81,10 +81,24 @@ def send_email(to_email: str, subject: str, body: str, html: str = None) -> bool
             msg.attach(MIMEText(html, "html", "utf-8"))
         else:
             msg = MIMEText(body, "plain", "utf-8")
+        if attachments:                       # [(filename, bytes, "application/zip"), ...]
+            from email.mime.multipart import MIMEMultipart
+            from email.mime.base import MIMEBase
+            from email import encoders
+            outer = MIMEMultipart("mixed")
+            outer.attach(msg)
+            for fname, data, ctype in attachments:
+                main, _, sub = (ctype or "application/octet-stream").partition("/")
+                part = MIMEBase(main, sub or "octet-stream")
+                part.set_payload(data)
+                encoders.encode_base64(part)
+                part.add_header("Content-Disposition", "attachment", filename=fname)
+                outer.attach(part)
+            msg = outer
         msg["Subject"] = subject
         msg["From"] = cfg["from_addr"]
         msg["To"] = to_email
-        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=20) as server:
+        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=(120 if attachments else 20)) as server:
             server.starttls()
             server.login(cfg["user"], cfg["password"])
             server.sendmail(cfg["from_addr"], [to_email], msg.as_string())

@@ -2736,6 +2736,116 @@ def _backup_settings(db: Session) -> dict:
     return {"auto": _setting(db, BACKUP_KEYS["auto"], "0") == "1", "time": _setting(db, BACKUP_KEYS["time"], "22:00"), "keep": int(_setting(db, BACKUP_KEYS["keep"], "14") or 14)}
 
 
+# ---- Data export backup: every table as CSV inside one zip. Works with ANY database (SQLite, Supabase / PostgreSQL). ----
+BKX_KEYS = {"on": "bkx_on", "time": "bkx_time", "to": "bkx_to", "last": "bkx_last", "result": "bkx_result"}
+BKX_MAX_EMAIL_MB = 20
+
+
+def _cell(v):
+    if v is None:
+        return ""
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    if isinstance(v, (dict, list)):
+        return json.dumps(v, ensure_ascii=False)
+    if isinstance(v, bytes):
+        import base64
+        return base64.b64encode(v).decode()
+    return v
+
+
+def _export_backup_zip(db: Session):
+    """Returns (zip bytes, {table: rows}). Streams each table so large tables do not fill memory."""
+    import zipfile, io, csv
+    buf, counts = io.BytesIO(), {}
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        for table in Base.metadata.sorted_tables:
+            n = 0
+            with z.open(f"{table.name}.csv", "w") as raw:
+                tw = io.TextIOWrapper(raw, encoding="utf-8", newline="")
+                w = csv.writer(tw)
+                w.writerow([c.name for c in table.columns])
+                for row in db.execute(table.select().execution_options(yield_per=2000)):
+                    w.writerow([_cell(v) for v in row]); n += 1
+                tw.flush(); tw.detach()
+            counts[table.name] = n
+        z.writestr("manifest.json", json.dumps({"app": "WorkFlow Hub", "created_at_ist": datetime.now(IST).strftime("%Y-%m-%d %H:%M"),
+                                                 "database": engine.dialect.name, "tables": counts}, indent=2))
+        z.writestr("README.txt", "WorkFlow Hub data backup.\nOne CSV file per table (open in Excel). It contains everything, including users' password hashes - keep it private.\n"
+                                 "To put it back into an empty database: python tools/restore_from_export.py <this zip> --db-url <database url>\n")
+    return buf.getvalue(), counts
+
+
+def _bkx_settings(db: Session) -> dict:
+    return {"on": _setting(db, BKX_KEYS["on"], "0") == "1", "time": _setting(db, BKX_KEYS["time"], "22:30"), "to": _setting(db, BKX_KEYS["to"], ""),
+            "last": _setting(db, BKX_KEYS["last"], ""), "result": _setting(db, BKX_KEYS["result"], ""), "smtp_configured": email_utils.is_configured()}
+
+
+def _bkx_email(db: Session, to_list: list) -> dict:
+    data, counts = _export_backup_zip(db)
+    mb = len(data) / 1048576
+    total = sum(counts.values())
+    stamp = datetime.now(IST).strftime("%Y%m%d_%H%M")
+    fname = f"WorkFlowHub_data_{stamp}.zip"
+    too_big = mb > BKX_MAX_EMAIL_MB
+    body = (f"WorkFlow Hub data backup - {datetime.now(IST).strftime('%Y-%m-%d %H:%M')} IST\n\n{total:,} rows in {len(counts)} tables ({mb:.1f} MB zipped).\n" +
+            (f"\nThe file is too large to email (limit {BKX_MAX_EMAIL_MB} MB). Please download it from Admin > Backup > Download data backup.\n" if too_big else
+             "\nThe attached zip has one CSV per table. It contains password hashes - keep it private and store it somewhere safe (SharePoint / OneDrive).\n"))
+    ok_all, err = True, ""
+    for to in to_list:
+        ok = email_utils.send_email(to, f"WorkFlow Hub data backup {stamp}", body, None, None if too_big else [(fname, data, "application/zip")])
+        if not ok:
+            ok_all, err = False, email_utils.last_error
+    msg = ("sent" if ok_all and not too_big else "too large to attach - emailed a notice only" if ok_all else "FAILED: " + err)
+    res = f"{datetime.now(IST).strftime('%Y-%m-%d %H:%M')} - {msg} ({mb:.1f} MB, {total:,} rows)"
+    _set_setting(db, BKX_KEYS["result"], res); db.commit()
+    return {"ok": ok_all and not too_big, "message": res}
+
+
+def _bkx_recipients(db: Session, user=None) -> list:
+    raw = _setting(db, BKX_KEYS["to"], "") or (user.email if user and user.email else "")
+    return [x.strip() for x in raw.replace(";", ",").split(",") if "@" in x]
+
+
+@app.get("/backup/export")
+def backup_export(current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    data, counts = _export_backup_zip(db)
+    _audit(db, current_user, "Backup", "Data backup downloaded", None, None, f"{sum(counts.values()):,} rows, {len(data) / 1048576:.1f} MB"); db.commit()
+    return Response(content=data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="WorkFlowHub_data_{datetime.now(IST).strftime("%Y%m%d_%H%M")}.zip"'})
+
+
+@app.get("/backup/export-settings")
+def bkx_get(current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    d = _bkx_settings(db); d["default_to"] = current_user.email or ""; return d
+
+
+@app.put("/backup/export-settings")
+def bkx_put(payload: dict, current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    t = str(payload.get("time") or "22:30")
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t):
+        raise HTTPException(status_code=400, detail="Time must be HH:MM")
+    to = ", ".join(x.strip() for x in str(payload.get("to") or "").replace(";", ",").split(",") if x.strip())
+    if payload.get("on") and not [x for x in to.split(",") if "@" in x]:
+        raise HTTPException(status_code=400, detail="Enter at least one email address to send the backup to")
+    _set_setting(db, BKX_KEYS["on"], "1" if payload.get("on") else "0"); _set_setting(db, BKX_KEYS["time"], t); _set_setting(db, BKX_KEYS["to"], to)
+    _audit(db, current_user, "Backup", "Emailed data backup settings changed", None, None, f"{'on' if payload.get('on') else 'off'} at {t} to {to}"); db.commit()
+    return _bkx_settings(db)
+
+
+@app.post("/backup/export-email")
+def bkx_now(current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    if not email_utils.is_configured():
+        raise HTTPException(status_code=400, detail="Email (SMTP) is not set up on this server yet")
+    to = _bkx_recipients(db, current_user)
+    if not to:
+        raise HTTPException(status_code=400, detail="Enter an email address first (and Save)")
+    r = _bkx_email(db, to)
+    if not r["ok"] and "FAILED" in r["message"]:
+        raise HTTPException(status_code=502, detail=r["message"])
+    return r
+
+
 @app.get("/backup/status")
 def backup_status(current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
     p = _sqlite_path()
@@ -3013,6 +3123,18 @@ def _scheduled_jobs_loop():
                         _prune_backups(db)
                     except Exception as e:
                         logging.getLogger("workflowhub").error("backup failed: %s", e); print("[backup] failed:", e)
+            bx = _bkx_settings(db)
+            if bx["on"] and bx["smtp_configured"]:
+                try:
+                    hh, mm = (int(x) for x in bx["time"].split(":"))
+                except ValueError:
+                    hh, mm = 22, 30
+                if (now.hour, now.minute) >= (hh, mm) and bx["last"] != now.date().isoformat():
+                    _set_setting(db, BKX_KEYS["last"], now.date().isoformat()); db.commit()
+                    try:
+                        print("[data backup email]", _bkx_email(db, _bkx_recipients(db)))
+                    except Exception as e:
+                        logging.getLogger("workflowhub").error("data backup email failed: %s", e)
             ms = _mgmt_settings(db)
             if ms["smtp_configured"] and (ms["daily"] or ms["weekly"]):
                 try:
