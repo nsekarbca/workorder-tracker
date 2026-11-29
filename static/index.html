@@ -1142,6 +1142,22 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
       <div id="process-list"></div>
       </div>
       <div id="admin-tab-backup" class="fbar" style="display:none;">
+        <h3>Data backup (works with Supabase / any database)</h3>
+        <p style="font-size:12.5px; color:#555; max-width:700px; margin:0 0 8px;">One zip with <b>every table as a CSV file</b> (orders, users, breaks, escalations, settings, audit) you can open in Excel. It also contains users' password hashes, so keep it private. Store it on SharePoint / OneDrive, not on the server (the server's disk is wiped on every restart).</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px;">
+          <button class="action-btn" onclick="bkxDownload(this)">&#11015; Download data backup</button>
+          <button class="action-btn" style="background:#1c4e9a;" onclick="bkxEmailNow(this)">&#9993; Email me one now</button>
+          <span id="bkx-msg" style="font-size:13px;"></span>
+        </div>
+        <label style="display:flex; gap:8px; align-items:center; margin:6px 0; text-transform:none; justify-content:flex-start;"><input type="checkbox" id="bkx-on" style="width:auto; flex:none;"> Email a backup automatically every day</label>
+        <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end;">
+          <label style="max-width:180px;">At (IST) <input id="bkx-time" type="time" value="22:30"></label>
+          <label style="min-width:300px; flex:1; max-width:520px;">Send to (one or more addresses, comma separated) <input id="bkx-to" placeholder="you@ventrahealth.com"></label>
+          <button class="action-btn" onclick="bkxSave()">Save</button>
+        </div>
+        <div id="bkx-status" style="font-size:12.5px; color:#555; margin:8px 0 4px;"></div>
+        <details style="margin:6px 0 18px; font-size:12.5px; color:#555;"><summary style="cursor:pointer;">How to restore from this backup</summary>
+          <div style="max-width:700px; margin-top:4px;">Create a new, empty Supabase project (or database) and run, from the application folder: <code>python tools/restore_from_export.py WorkFlowHub_data_YYYYMMDD_HHMM.zip --db-url "postgresql://..."</code>. It creates the tables and loads every row. Then point the app's <code>DATABASE_URL</code> on Render to the new database. If you cannot run Python, send me the zip and the steps are the same from a machine that can.</div></details>
         <h3>Database backup</h3>
         <p style="font-size:12.5px; color:#555; max-width:640px; margin:0 0 8px;">Makes a safe copy of <b>workorders.db</b> (all orders, users, breaks and settings) into a <b>backups</b> folder next to it. It is safe to do while people are working. Download a copy to a USB drive or another PC from time to time.</p>
         <div id="bk-status" style="margin-bottom:10px;"></div>
@@ -3803,6 +3819,7 @@ async function sendMgmt(mode) {
 // backup (Super Admin)
 function _bkSize(b) { return b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB"; }
 async function loadBackup() {
+  loadDataExport();
   const st = document.getElementById("bk-status"), list = document.getElementById("bk-list");
   const r = await authFetch("/backup/status");
   if (!r.ok) { st.textContent = "Couldn't load: " + await _errText(r); return; }
@@ -3815,6 +3832,33 @@ async function loadBackup() {
   renderRestoreBlock(d.restore);
   document.getElementById("bk-auto").checked = d.settings.auto; document.getElementById("bk-time").value = d.settings.time; document.getElementById("bk-keep").value = d.settings.keep;
   list.innerHTML = agTable(["Made on (IST)", "Type", "Size", ""], d.backups.map(b => `<tr><td>${b.at.replace("T", " ").slice(0, 16)}</td><td>${b.kind === "auto" ? "Automatic" : b.kind === "pre" ? "Before archive" : "Manual"}</td><td>${_bkSize(b.size)}</td><td><button class="action-btn" onclick="backupDownload('${b.name}')">Download</button> <button class="action-btn" style="background:#1c4e9a;" onclick="backupVerify('${b.name}')">Test restore</button> <button class="action-btn" style="background:#c62828;" onclick="backupDelete('${b.name}')">Delete</button></td></tr>`));
+}
+async function loadDataExport() {
+  const r = await authFetch("/backup/export-settings"); if (!r.ok) return; const d = await r.json();
+  document.getElementById("bkx-on").checked = d.on; document.getElementById("bkx-time").value = d.time; document.getElementById("bkx-to").value = d.to || d.default_to || "";
+  document.getElementById("bkx-status").innerHTML = (d.smtp_configured ? "" : '<span style="color:#c62828;">Email (SMTP) is not set up on this server, so only the download works until it is.</span> ') + (d.result ? "Last emailed backup: <b>" + _esc(d.result) + "</b>" : "No emailed backup yet.");
+}
+async function bkxDownload(btn) {
+  const m = document.getElementById("bkx-msg"); m.style.color = "#555"; m.textContent = "Preparing the backup - this can take a minute..."; btn.disabled = true;
+  try {
+    const r = await authFetch("/backup/export"); if (!r.ok) { m.style.color = "#c62828"; m.textContent = await _errText(r); return; }
+    const cd = r.headers.get("Content-Disposition") || "", name = (cd.match(/filename="([^"]+)"/) || [])[1] || "WorkFlowHub_data.zip";
+    const blob = await r.blob(), a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    m.style.color = "#2fa63f"; m.textContent = "Downloaded " + name + " (" + (blob.size / 1048576).toFixed(1) + " MB)";
+  } finally { btn.disabled = false; }
+}
+async function bkxSave() {
+  const m = document.getElementById("bkx-msg");
+  const r = await authFetch("/backup/export-settings", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({on: document.getElementById("bkx-on").checked, time: document.getElementById("bkx-time").value, to: document.getElementById("bkx-to").value})});
+  m.style.color = r.ok ? "#2fa63f" : "#c62828"; m.textContent = r.ok ? "Saved." : await _errText(r); if (r.ok) loadDataExport();
+}
+async function bkxEmailNow(btn) {
+  const m = document.getElementById("bkx-msg"); await bkxSave(); m.style.color = "#555"; m.textContent = "Sending..."; btn.disabled = true;
+  try {
+    const r = await authFetch("/backup/export-email", {method: "POST"});
+    if (!r.ok) { m.style.color = "#c62828"; m.textContent = await _errText(r); return; }
+    m.style.color = "#2fa63f"; m.textContent = (await r.json()).message;
+  } finally { btn.disabled = false; loadDataExport(); }
 }
 async function backupNow() {
   const m = document.getElementById("bk-msg"); m.style.color = "#555"; m.textContent = "Backing up...";
