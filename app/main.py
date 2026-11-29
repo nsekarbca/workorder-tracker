@@ -368,6 +368,7 @@ def bootstrap_and_seed():
     """
     db = SessionLocal()
     try:
+        _seed_org(db)
         for name in models.PROCESS_NAMES:
             if not db.query(models.Process).filter(models.Process.name == name).first():
                 db.add(models.Process(name=name, project="EMHM", department="Cash Management", sub_department="Payment Posting"))
@@ -5144,21 +5145,48 @@ def _send_account_email(user: models.User, temp_password: str):
 
 
 # ---- Organisation: projects, departments, sub-departments and the reporting chain ----
-ORG_PROJECTS = ["EMHM", "SOUND", "ANES", "Radiology"]
-ORG_DEPARTMENTS = {
+ORG_DEFAULT_PROJECTS = ["EMHM", "SOUND", "ANES", "Radiology"]
+ORG_DEFAULT_DEPARTMENTS = {
     "Cash Management": ["Payment Posting", "Bank Reconciliation", "Correspondence"],
     "Account Receivables": ["NPNP", "Denial", "Calling", "Non-calling"],
     "Coding": ["Denial Coding", "Coding"],
     "Provider Enrolment": [],
 }
+
+
+def _seed_org(db: Session):
+    if db.query(models.OrgProject).first() is None:
+        for n in ORG_DEFAULT_PROJECTS:
+            db.add(models.OrgProject(name=n))
+    if db.query(models.OrgDepartment).first() is None:
+        for d, subs in ORG_DEFAULT_DEPARTMENTS.items():
+            row = models.OrgDepartment(name=d)
+            db.add(row)
+            db.flush()
+            for sname in subs:
+                db.add(models.OrgSubDepartment(department_id=row.id, name=sname))
+    db.commit()
+
+
+def _org_projects(db: Session) -> list:
+    return [p.name for p in db.query(models.OrgProject).order_by(models.OrgProject.id).all()]
+
+
+def _org_departments(db: Session) -> dict:
+    out = {d.name: [] for d in db.query(models.OrgDepartment).order_by(models.OrgDepartment.id).all()}
+    for sd, dn in db.query(models.OrgSubDepartment, models.OrgDepartment.name).join(models.OrgDepartment, models.OrgDepartment.id == models.OrgSubDepartment.department_id).order_by(models.OrgSubDepartment.id).all():
+        out[dn].append(sd.name)
+    return out
+
+
 # Who a person reports to: colleague -> Team Lead -> Manager -> Admin.
 REPORTS_TO_ROLE = {"colleague": "team_lead", "team_lead": "manager", "manager": "admin"}
 _ROLE_LABEL = {"team_lead": "Team Lead", "manager": "Manager", "admin": "Admin"}
 
 
 @app.get("/org/options")
-def org_options(current_user: models.User = Depends(auth.get_current_user)):
-    return {"projects": ORG_PROJECTS, "departments": [{"name": d, "sub_departments": subs} for d, subs in ORG_DEPARTMENTS.items()], "reports_to": REPORTS_TO_ROLE}
+def org_options(current_user: models.User = Depends(auth.get_current_user), db: Session = Depends(get_db)):
+    return {"projects": _org_projects(db), "departments": [{"name": d, "sub_departments": subs} for d, subs in _org_departments(db).items()], "reports_to": REPORTS_TO_ROLE}
 
 
 @app.get("/org/break-only")
@@ -5174,9 +5202,9 @@ def set_break_only(payload: dict, current_user: models.User = Depends(auth.requi
         pr, dp = str(r.get("project") or "").strip(), str(r.get("department") or "").strip()
         if not pr and not dp:
             raise HTTPException(status_code=400, detail="Each rule needs a Project, a Department or both")
-        if pr and pr not in ORG_PROJECTS:
+        if pr and pr not in _org_projects(db):
             raise HTTPException(status_code=400, detail=f"Unknown project {pr}")
-        if dp and dp not in ORG_DEPARTMENTS:
+        if dp and dp not in _org_departments(db):
             raise HTTPException(status_code=400, detail=f"Unknown department {dp}")
         if (pr, dp) not in seen:
             seen.add((pr, dp)); rules.append({"project": pr, "department": dp})
@@ -5184,6 +5212,187 @@ def set_break_only(payload: dict, current_user: models.User = Depends(auth.requi
     _audit(db, current_user, "Setting", "Break-module-only access changed", None, None, "; ".join(f"{r['project'] or 'any project'} / {r['department'] or 'any department'}" for r in rules) or "no rules")
     db.commit()
     return {"rules": rules}
+
+
+# ---- Organisation lists (Admin > Organisation): create / rename / delete projects, departments and sub departments ----
+def _org_usage(db: Session):
+    """Counts of users and processes per project / department / (department, sub department)."""
+    from collections import Counter
+    pu, du, su, pp, dp_, sp = Counter(), Counter(), Counter(), Counter(), Counter(), Counter()
+    for pj, dp, sb in db.query(models.User.project, models.User.department, models.User.sub_department).all():
+        if pj: pu[pj] += 1
+        if dp: du[dp] += 1
+        for x in {t.strip() for t in (sb or "").split(",") if t.strip()}:
+            su[(dp, x)] += 1
+    for pj, dp, sb in db.query(models.Process.project, models.Process.department, models.Process.sub_department).all():
+        if pj: pp[pj] += 1
+        if dp: dp_[dp] += 1
+        if sb: sp[(dp, sb)] += 1
+    return pu, du, su, pp, dp_, sp
+
+
+@app.get("/org/units")
+def org_units(current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    pu, du, su, pp, dp_, sp = _org_usage(db)
+    projects = [{"id": p.id, "name": p.name, "users": pu[p.name], "processes": pp[p.name]} for p in db.query(models.OrgProject).order_by(models.OrgProject.id).all()]
+    deps = []
+    for d in db.query(models.OrgDepartment).order_by(models.OrgDepartment.id).all():
+        subs = [{"id": s_.id, "name": s_.name, "users": su[(d.name, s_.name)], "processes": sp[(d.name, s_.name)]} for s_ in db.query(models.OrgSubDepartment).filter(models.OrgSubDepartment.department_id == d.id).order_by(models.OrgSubDepartment.id).all()]
+        deps.append({"id": d.id, "name": d.name, "users": du[d.name], "processes": dp_[d.name], "sub_departments": subs})
+    return {"projects": projects, "departments": deps}
+
+
+def _org_name(payload) -> str:
+    n = " ".join(str(payload.get("name", "")).replace(",", " ").replace("|", " ").split())
+    if not n:
+        raise HTTPException(status_code=400, detail="Name is required")
+    return n
+
+
+def _rename_in_break_rules(db: Session, key: str, old: str, new):
+    rules = _break_only_rules(db)
+    out = []
+    for r in rules:
+        if r.get(key) == old:
+            if new is None:
+                continue
+            r[key] = new
+        out.append(r)
+    _set_setting(db, BREAK_ONLY_KEY, json.dumps(out))
+
+
+def _in_use_msg(what: str, users: int, procs: int) -> str:
+    return f"{what} is used by {users} user(s) and {procs} process(es) - move them to another first"
+
+
+@app.post("/org/projects")
+def org_project_add(payload: dict, current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    n = _org_name(payload)
+    if n.lower() in [x.lower() for x in _org_projects(db)]:
+        raise HTTPException(status_code=400, detail="That project already exists")
+    db.add(models.OrgProject(name=n)); _audit(db, current_user, "Organisation", "Project added", None, None, n); db.commit()
+    return {"ok": True}
+
+
+@app.patch("/org/projects/{pid}")
+def org_project_rename(pid: int, payload: dict, current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    row = db.query(models.OrgProject).get(pid)
+    if not row:
+        raise HTTPException(status_code=404, detail="Not found")
+    n = _org_name(payload)
+    if n.lower() != row.name.lower() and n.lower() in [x.lower() for x in _org_projects(db)]:
+        raise HTTPException(status_code=400, detail="That project already exists")
+    old = row.name
+    if n != old:
+        db.query(models.User).filter(models.User.project == old).update({"project": n})
+        db.query(models.Process).filter(models.Process.project == old).update({"project": n})
+        _rename_in_break_rules(db, "project", old, n)
+        row.name = n
+        _audit(db, current_user, "Organisation", "Project renamed", None, None, f"{old} -> {n}")
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/org/projects/{pid}")
+def org_project_delete(pid: int, current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    row = db.query(models.OrgProject).get(pid)
+    if not row:
+        raise HTTPException(status_code=404, detail="Not found")
+    u = db.query(models.User).filter(models.User.project == row.name).count(); pr = db.query(models.Process).filter(models.Process.project == row.name).count()
+    if u or pr:
+        raise HTTPException(status_code=400, detail=_in_use_msg(f"Project {row.name}", u, pr))
+    _rename_in_break_rules(db, "project", row.name, None)
+    _audit(db, current_user, "Organisation", "Project deleted", None, None, row.name); db.delete(row); db.commit()
+    return {"ok": True}
+
+
+@app.post("/org/departments")
+def org_dept_add(payload: dict, current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    n = _org_name(payload)
+    if n.lower() in [x.lower() for x in _org_departments(db)]:
+        raise HTTPException(status_code=400, detail="That department already exists")
+    db.add(models.OrgDepartment(name=n)); _audit(db, current_user, "Organisation", "Department added", None, None, n); db.commit()
+    return {"ok": True}
+
+
+@app.patch("/org/departments/{did}")
+def org_dept_rename(did: int, payload: dict, current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    row = db.query(models.OrgDepartment).get(did)
+    if not row:
+        raise HTTPException(status_code=404, detail="Not found")
+    n = _org_name(payload)
+    if n.lower() != row.name.lower() and n.lower() in [x.lower() for x in _org_departments(db)]:
+        raise HTTPException(status_code=400, detail="That department already exists")
+    old = row.name
+    if n != old:
+        db.query(models.User).filter(models.User.department == old).update({"department": n})
+        db.query(models.Process).filter(models.Process.department == old).update({"department": n})
+        _rename_in_break_rules(db, "department", old, n)
+        row.name = n
+        _audit(db, current_user, "Organisation", "Department renamed", None, None, f"{old} -> {n}")
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/org/departments/{did}")
+def org_dept_delete(did: int, current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    row = db.query(models.OrgDepartment).get(did)
+    if not row:
+        raise HTTPException(status_code=404, detail="Not found")
+    u = db.query(models.User).filter(models.User.department == row.name).count(); pr = db.query(models.Process).filter(models.Process.department == row.name).count()
+    if u or pr:
+        raise HTTPException(status_code=400, detail=_in_use_msg(f"Department {row.name}", u, pr))
+    _rename_in_break_rules(db, "department", row.name, None)
+    db.query(models.OrgSubDepartment).filter(models.OrgSubDepartment.department_id == row.id).delete()
+    _audit(db, current_user, "Organisation", "Department deleted", None, None, row.name); db.delete(row); db.commit()
+    return {"ok": True}
+
+
+@app.post("/org/sub-departments")
+def org_sub_add(payload: dict, current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    n = _org_name(payload)
+    d = db.query(models.OrgDepartment).get(int(payload.get("department_id") or 0))
+    if not d:
+        raise HTTPException(status_code=400, detail="Choose the Department")
+    if n.lower() in [x.lower() for x in _org_departments(db)[d.name]]:
+        raise HTTPException(status_code=400, detail=f"{d.name} already has that sub department")
+    db.add(models.OrgSubDepartment(department_id=d.id, name=n)); _audit(db, current_user, "Organisation", "Sub department added", None, None, f"{d.name} / {n}"); db.commit()
+    return {"ok": True}
+
+
+@app.patch("/org/sub-departments/{sid}")
+def org_sub_rename(sid: int, payload: dict, current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    row = db.query(models.OrgSubDepartment).get(sid)
+    if not row:
+        raise HTTPException(status_code=404, detail="Not found")
+    d = db.query(models.OrgDepartment).get(row.department_id)
+    n = _org_name(payload)
+    if n.lower() != row.name.lower() and n.lower() in [x.lower() for x in _org_departments(db)[d.name]]:
+        raise HTTPException(status_code=400, detail=f"{d.name} already has that sub department")
+    old = row.name
+    if n != old:
+        for u in db.query(models.User).filter(models.User.department == d.name, models.User.sub_department.isnot(None)).all():
+            parts = [t.strip() for t in u.sub_department.split(",") if t.strip()]
+            if old in parts:
+                u.sub_department = ", ".join(n if t == old else t for t in parts)
+        db.query(models.Process).filter(models.Process.department == d.name, models.Process.sub_department == old).update({"sub_department": n})
+        row.name = n
+        _audit(db, current_user, "Organisation", "Sub department renamed", None, None, f"{d.name}: {old} -> {n}")
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/org/sub-departments/{sid}")
+def org_sub_delete(sid: int, current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    row = db.query(models.OrgSubDepartment).get(sid)
+    if not row:
+        raise HTTPException(status_code=404, detail="Not found")
+    d = db.query(models.OrgDepartment).get(row.department_id)
+    _pu, _du, su, _pp, _dp, sp = _org_usage(db)
+    if su[(d.name, row.name)] or sp[(d.name, row.name)]:
+        raise HTTPException(status_code=400, detail=_in_use_msg(f"Sub department {row.name}", su[(d.name, row.name)], sp[(d.name, row.name)]))
+    _audit(db, current_user, "Organisation", "Sub department deleted", None, None, f"{d.name} / {row.name}"); db.delete(row); db.commit()
+    return {"ok": True}
 
 
 def _validate_org(db: Session, payload, existing=None):
@@ -5195,15 +5404,16 @@ def _validate_org(db: Session, payload, existing=None):
         x = x.strip()
         if x and x not in subs:
             subs.append(x)
-    if proj and proj not in ORG_PROJECTS:
-        raise HTTPException(status_code=400, detail="Project must be one of: " + ", ".join(ORG_PROJECTS))
-    if dept and dept not in ORG_DEPARTMENTS:
-        raise HTTPException(status_code=400, detail="Department must be one of: " + ", ".join(ORG_DEPARTMENTS))
+    PROJ, DEPTS = _org_projects(db), _org_departments(db)
+    if proj and proj not in PROJ:
+        raise HTTPException(status_code=400, detail="Project must be one of: " + ", ".join(PROJ))
+    if dept and dept not in DEPTS:
+        raise HTTPException(status_code=400, detail="Department must be one of: " + ", ".join(DEPTS))
     if subs and not dept:
         raise HTTPException(status_code=400, detail="Choose the Department before the Sub department")
     for x in subs:
-        if x not in ORG_DEPARTMENTS.get(dept, []):
-            raise HTTPException(status_code=400, detail=f"{dept} has no sub department '{x}'" + (f" (choose from: {', '.join(ORG_DEPARTMENTS[dept])})" if ORG_DEPARTMENTS.get(dept) else " - it has no sub departments"))
+        if x not in DEPTS.get(dept, []):
+            raise HTTPException(status_code=400, detail=f"{dept} has no sub department '{x}'" + (f" (choose from: {', '.join(DEPTS[dept])})" if DEPTS.get(dept) else " - it has no sub departments"))
     sub = ", ".join(subs) or None
     payload.project, payload.department, payload.sub_department = proj, dept, sub
     need = REPORTS_TO_ROLE.get(payload.role)
@@ -5344,13 +5554,14 @@ def list_all_processes(
     return db.query(models.Process).order_by(models.Process.name.asc()).all()
 
 
-def _validate_process_org(payload):
+def _validate_process_org(payload, db: Session):
     proj, dept, sub = (payload.project or "").strip(), (payload.department or "").strip(), (payload.sub_department or "").strip()
-    if proj not in ORG_PROJECTS:
+    DEPTS = _org_departments(db)
+    if proj not in _org_projects(db):
         raise HTTPException(status_code=400, detail="Choose the Project this process belongs to")
-    if dept not in ORG_DEPARTMENTS:
+    if dept not in DEPTS:
         raise HTTPException(status_code=400, detail="Choose the Department this process belongs to")
-    subs = ORG_DEPARTMENTS[dept]
+    subs = DEPTS[dept]
     if subs and sub not in subs:
         raise HTTPException(status_code=400, detail="Choose the Sub department (" + ", ".join(subs) + ")")
     if not subs:
@@ -5374,7 +5585,7 @@ def create_process(
         raise HTTPException(status_code=400, detail="Process name is required")
     if db.query(models.Process).filter(models.Process.name == name).first():
         raise HTTPException(status_code=400, detail="A process with that name already exists")
-    proj, dept, sub = _validate_process_org(payload)
+    proj, dept, sub = _validate_process_org(payload, db)
     process = models.Process(name=name, daily_target=payload.daily_target, project=proj, department=dept, sub_department=sub)
     db.add(process)
     db.commit()
@@ -5403,7 +5614,7 @@ def update_process(
     )
     if duplicate:
         raise HTTPException(status_code=400, detail="A process with that name already exists")
-    process.project, process.department, process.sub_department = _validate_process_org(payload)
+    process.project, process.department, process.sub_department = _validate_process_org(payload, db)
     process.name = name
     process.daily_target = payload.daily_target
     db.commit()

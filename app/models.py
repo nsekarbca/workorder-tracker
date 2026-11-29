@@ -803,3 +803,23 @@ class AwayNow(Base):
     started_at = Column(DateTime, nullable=False)    # UTC (naive)
     source = Column(String, nullable=False, default="auto")
     updated_at = Column(DateTime, nullable=False)    # last heartbeat while away
+
+
+class OrgProject(Base):
+    """A project (EMHM, SOUND ...). Managed by the Super Admin under Admin > Organisation."""
+    __tablename__ = "org_projects"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, unique=True, nullable=False)
+
+
+class OrgDepartment(Base):
+    __tablename__ = "org_departments"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, unique=True, nullable=False)
+
+
+class OrgSubDepartment(Base):
+    __tablename__ = "org_sub_departments"
+    id = Column(Integer, primary_key=True, index=True)
+    department_id = Column(Integer, ForeignKey("org_departments.id"), nullable=False, index=True)
+    name = Column(String, nullable=False)
