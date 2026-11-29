@@ -1065,6 +1065,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
         <button class="od-tab" id="admin-tab-cleanup-btn" onclick="adminSetTab('cleanup')" style="display:none;">Data clean-up</button>
         <button class="od-tab" id="admin-tab-syslog-btn" onclick="adminSetTab('syslog')" style="display:none;">System log</button>
         <button class="od-tab" id="admin-tab-health-btn" onclick="adminSetTab('health')" style="display:none;">System health</button>
+        <button class="od-tab" id="admin-tab-org-btn" onclick="adminSetTab('org')" style="display:none;">Organisation</button>
         <button class="od-tab" id="admin-tab-access-btn" onclick="adminSetTab('access')" style="display:none;">Module access</button>
       </div>
       <div id="admin-tab-users" class="fbar">
@@ -1161,6 +1162,10 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
         <h4 style="margin:16px 0 4px;">Saved backups</h4>
         <div id="bk-list" class="od-scroll"></div>
         <p style="font-size:12px; color:#666; max-width:640px; margin-top:12px;"><b>To restore:</b> close the application window, copy the backup file you want into the application folder, delete (or rename) the current <b>workorders.db</b>, rename the copy to <b>workorders.db</b>, and start the application again.</p>
+      </div>
+      <div id="admin-tab-org" class="fbar" style="display:none;">
+        <p style="font-size:13px; color:#555; margin-top:0;">The lists used in the user form, the process form and Module access. Renaming updates every user and process that uses it. A name that is still in use cannot be deleted.</p>
+        <div id="org-body"></div>
       </div>
       <div id="admin-tab-access" class="fbar" style="display:none;">
         <h3 style="margin-top:0;">Break module only</h3>
@@ -5649,7 +5654,7 @@ let clientSel = new Set();
 let clientEditId = null;
 
 function adminSetTab(tab) {
-  ["users", "processes", "session", "bday", "clients", "backup", "cleanup", "syslog", "health", "access"].forEach(t => {
+  ["users", "processes", "session", "bday", "clients", "backup", "cleanup", "syslog", "health", "org", "access"].forEach(t => {
     document.getElementById("admin-tab-" + t).style.display = tab === t ? "block" : "none";
     document.getElementById("admin-tab-" + t + "-btn").classList.toggle("active", tab === t);
   });
@@ -5658,6 +5663,7 @@ function adminSetTab(tab) {
   if (tab === "cleanup") loadCleanup();
   if (tab === "health") loadHealth();
   if (tab === "access") loadBreakOnly();
+  if (tab === "org") loadOrgUnits();
   if (tab === "syslog") { const d = document.getElementById("sl-day"); if (d && !d.value) d.value = new Date(Date.now() + 19800000).toISOString().slice(0, 10); loadSysLog(); }
 }
 
@@ -7331,7 +7337,7 @@ async function showAdminView() {
     document.getElementById("session-timeout-input").value = data.minutes;
   }
   loadBreakIdleInput(); loadDigest();
-  { const sa = role === "super_admin"; ["sa-sla-settings"].forEach(i => { const e = document.getElementById(i); if (e) e.style.display = sa ? "" : "none"; }); const bb = document.getElementById("admin-tab-backup-btn"); if (bb) bb.style.display = sa ? "" : "none"; const cb = document.getElementById("admin-tab-cleanup-btn"); if (cb) cb.style.display = sa ? "" : "none"; const sl = document.getElementById("admin-tab-syslog-btn"); if (sl) sl.style.display = sa ? "" : "none"; { const hb = document.getElementById("admin-tab-health-btn"); if (hb) hb.style.display = sa ? "" : "none"; const ab = document.getElementById("admin-tab-access-btn"); if (ab) ab.style.display = sa ? "" : "none"; } if (sa) { loadSla(); loadMgmt(); } }
+  { const sa = role === "super_admin"; ["sa-sla-settings"].forEach(i => { const e = document.getElementById(i); if (e) e.style.display = sa ? "" : "none"; }); const bb = document.getElementById("admin-tab-backup-btn"); if (bb) bb.style.display = sa ? "" : "none"; const cb = document.getElementById("admin-tab-cleanup-btn"); if (cb) cb.style.display = sa ? "" : "none"; const sl = document.getElementById("admin-tab-syslog-btn"); if (sl) sl.style.display = sa ? "" : "none"; { const hb = document.getElementById("admin-tab-health-btn"); if (hb) hb.style.display = sa ? "" : "none"; const ab = document.getElementById("admin-tab-access-btn"); if (ab) ab.style.display = sa ? "" : "none"; const ob = document.getElementById("admin-tab-org-btn"); if (ob) ob.style.display = sa ? "" : "none"; } if (sa) { loadSla(); loadMgmt(); } }
 
   const bdRes = await authFetch("/settings/business-day");
   if (bdRes.ok) {
@@ -7395,6 +7401,52 @@ async function loadUserList() {
   });
   html += "</tbody></table></div>";
   document.getElementById("user-list").innerHTML = html;
+}
+
+// ---- Admin > Organisation: Projects, Departments, Sub departments ----
+let orgUnits = {projects: [], departments: []}, orgEdit = null;   // orgEdit = {kind, id}
+async function loadOrgUnits() {
+  const r = await authFetch("/org/units"); if (!r.ok) { alert(await _errText(r)); return; }
+  orgUnits = await r.json(); orgOpts = null; orgRender();
+}
+function orgUseCell(x) { return `<td>${x.users}</td><td>${x.processes}</td>`; }
+function orgRender() {
+  const U = orgUnits, ed = orgEdit, nm = (k, id) => { if (!ed || ed.kind !== k || ed.id !== id) return ""; return ed.name; };
+  const btns = (k, x) => `<td><button class="action-btn" onclick="orgStartEdit('${k}', ${x.id})">Edit</button> <button class="action-btn" style="background:var(--red);" onclick="orgDelete('${k}', ${x.id})">Delete</button></td>`;
+  const form = (k, label, extra) => `<div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; margin:6px 0;">${extra || ""}<label>${label} name <input id="org-${k}-name" value="${_esc(ed && ed.kind === k ? ed.name : "")}"></label>
+    <button class="action-btn" onclick="orgSave('${k}')">${ed && ed.kind === k ? "Update" : "Create"} ${label}</button>${ed && ed.kind === k ? `<button class="action-btn" style="background:#888;" onclick="orgCancel()">Cancel</button>` : ""}</div>`;
+  const depSel = `<label>Department <select id="org-sub-dept" ${ed && ed.kind === "sub" ? "disabled" : ""}>${U.departments.map(d => `<option value="${d.id}" ${ed && ed.kind === "sub" && ed.dept === d.id ? "selected" : ""}>${_esc(d.name)}</option>`).join("")}</select></label>`;
+  const subs = []; U.departments.forEach(d => d.sub_departments.forEach(s => subs.push({...s, dept: d.name})));
+  document.getElementById("org-body").innerHTML = `
+    <h3>Projects</h3>${form("project", "Project")}
+    <table><thead><tr><th>Project</th><th>Users</th><th>Processes</th><th>Action</th></tr></thead><tbody>${U.projects.map(p => `<tr><td>${_esc(p.name)}</td>${orgUseCell(p)}${btns("project", p)}</tr>`).join("")}</tbody></table>
+    <h3 style="margin-top:22px;">Departments</h3>${form("dept", "Department")}
+    <table><thead><tr><th>Department</th><th>Sub departments</th><th>Users</th><th>Processes</th><th>Action</th></tr></thead><tbody>${U.departments.map(d => `<tr><td>${_esc(d.name)}</td><td>${_esc(d.sub_departments.map(s => s.name).join(", ")) || '<span style="color:#aaa;">none</span>'}</td>${orgUseCell(d)}${btns("dept", d)}</tr>`).join("")}</tbody></table>
+    <h3 style="margin-top:22px;">Sub departments</h3>${form("sub", "Sub department", depSel)}
+    <table><thead><tr><th>Department</th><th>Sub department</th><th>Users</th><th>Processes</th><th>Action</th></tr></thead><tbody>${subs.map(s => `<tr><td>${_esc(s.dept)}</td><td>${_esc(s.name)}</td>${orgUseCell(s)}${btns("sub", s)}</tr>`).join("")}</tbody></table>`;
+}
+function orgStartEdit(kind, id) {
+  let name = "", dept = null;
+  if (kind === "project") name = orgUnits.projects.find(x => x.id === id).name;
+  else if (kind === "dept") name = orgUnits.departments.find(x => x.id === id).name;
+  else orgUnits.departments.forEach(d => d.sub_departments.forEach(s => { if (s.id === id) { name = s.name; dept = d.id; } }));
+  orgEdit = {kind, id, name, dept}; orgRender(); document.getElementById("org-" + kind + "-name").focus();
+}
+function orgCancel() { orgEdit = null; orgRender(); }
+const ORG_API = {project: "/org/projects", dept: "/org/departments", sub: "/org/sub-departments"};
+async function orgSave(kind) {
+  const name = document.getElementById("org-" + kind + "-name").value.trim(); if (!name) { alert("Enter a name."); return; }
+  const editing = orgEdit && orgEdit.kind === kind;
+  const body = {name}; if (kind === "sub" && !editing) body.department_id = parseInt(document.getElementById("org-sub-dept").value, 10);
+  const r = await authFetch(ORG_API[kind] + (editing ? "/" + orgEdit.id : ""), {method: editing ? "PATCH" : "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  if (!r.ok) { alert(await _errText(r)); return; }
+  orgEdit = null; loadOrgUnits();
+}
+async function orgDelete(kind, id) {
+  if (!confirm("Delete this entry?")) return;
+  const r = await authFetch(ORG_API[kind] + "/" + id, {method: "DELETE"});
+  if (!r.ok) { alert(await _errText(r)); return; }
+  loadOrgUnits();
 }
 
 let boRules = [];
