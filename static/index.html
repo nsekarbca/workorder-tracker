@@ -1088,7 +1088,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
         <label>Employee ID <input id="nu-employee-id"></label>
         <label>Email <input id="nu-email" type="email"></label>
         <label>Designation <input id="nu-designation"></label>
-        <label>Project <select id="nu-project" onchange="populateReportingManagerDropdown(document.getElementById('nu-reporting-manager').value); populateUserProcesses()"></select></label>
+        <label>Project <select id="nu-project" onchange="populateReportingManagerDropdown(document.getElementById('nu-reporting-manager').value); populateUserProcesses(); applyBreakOnlyForm()"></select></label>
         <label>Department <select id="nu-department" onchange="populateSubDept('')"></select></label>
         <label>Sub department (Ctrl/Cmd-click for multiple)
           <select id="nu-subdept" multiple size="4" onchange="populateReportingManagerDropdown(document.getElementById('nu-reporting-manager').value); populateUserProcesses()"></select>
@@ -7425,6 +7425,7 @@ let orgOpts = null;
 async function loadOrgOptions() {
   if (orgOpts) return orgOpts;
   try { const r = await authFetch("/org/options"); if (r.ok) orgOpts = await r.json(); } catch (e) {}
+  try { const r2 = await authFetch("/org/break-only"); if (r2.ok) boRules = (await r2.json()).rules; } catch (e) {}
   return orgOpts || {projects: [], departments: [], reports_to: {}};
 }
 async function fillOrgSelects(proj, dept, sub) {
@@ -7444,6 +7445,7 @@ function populateSubDept(sub) {
   el.disabled = !subs.length;
   populateReportingManagerDropdown(document.getElementById("nu-reporting-manager").value);
   populateUserProcesses();
+  applyBreakOnlyForm();
 }
 // Processes offered = those of the chosen Project / Department / Sub department. Nothing chosen = all. Already-ticked ones stay.
 function populateUserProcesses(forceSelected) {
@@ -7455,6 +7457,15 @@ function populateUserProcesses(forceSelected) {
   sel.innerHTML = list.map(p => `<option value="${p.id}" ${keep.has(p.id) ? "selected" : ""}>${_esc(p.name)}${p.sub_department ? " \u2013 " + _esc(p.sub_department) : ""}</option>`).join("");
   const h = document.getElementById("nu-proc-hint");
   if (h) h.textContent = (pj || dp || sb.length) ? list.length + " process(es) in " + [pj, dp, sb.join(" + ")].filter(Boolean).join(" / ") : "Choose Project / Department / Sub department to narrow the list";
+}
+// Break-tracker-only project / department: no Processes, Date of Birth, Date of Joining or Anniversary on the form.
+function applyBreakOnlyForm() {
+  const pj = document.getElementById("nu-project").value, dp = document.getElementById("nu-department").value;
+  const only = (boRules || []).some(r => (r.project || r.department) && (!r.project || r.project === pj) && (!r.department || r.department === dp));
+  ["nu-processes", "nu-dob", "nu-doj", "nu-anniversary"].forEach(id => { const l = document.getElementById(id).closest("label"); if (l) l.style.display = only ? "none" : ""; });
+  let n = document.getElementById("nu-bo-note");
+  if (!n) { n = document.createElement("div"); n.id = "nu-bo-note"; n.style.cssText = "grid-column:1/-1; font-size:12px; color:#6b4f00; background:#fff7e0; border:1px solid #e6c860; border-radius:6px; padding:4px 10px;"; document.getElementById("nu-processes").closest("label").insertAdjacentElement("beforebegin", n); }
+  n.textContent = "Break Tracker only project / department \u2013 Processes, Date of Birth, Date of Joining and Anniversary are not needed."; n.style.display = only ? "" : "none";
 }
 function getSubDepts() { return Array.from(document.getElementById("nu-subdept").selectedOptions).map(o => o.value).filter(Boolean).join(", "); }
 function onUserRoleChange() { populateReportingManagerDropdown(""); }
