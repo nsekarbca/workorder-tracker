@@ -3015,10 +3015,32 @@ function showBreakLock(st) {
   document.getElementById("bl-sub").textContent = (st.source === "manual" ? "Break started at " : "No activity since ") + formatIST(st.start).replace(/^.*?,\s*/, "");
   loadLockBanner();
   const lock = document.getElementById("break-lock"); lock.style.display = "flex";
+  armLockReveal();
   const app = document.getElementById("app"); if (app) app.setAttribute("inert", "");
   const tick = () => { document.getElementById("bl-timer").textContent = _fmtDur((Date.now() - s.getTime()) / 1000); updateBreakUsage(); };
   loadBreakUsed().then(updateBreakUsage);
   tick(); if (breakTickHandle) clearInterval(breakTickHandle); breakTickHandle = setInterval(tick, 1000);
+}
+// Two-step lock: only "Screen locked" + timer until real activity is seen, then the break-type choices.
+let _lockRevealAt = 0, _lockPt = null, _lockRevealOn = false;
+function _lockReveal() {
+  const pk = document.getElementById("bl-picker"); if (!pk || pk.style.display !== "none") return;
+  pk.style.display = "block"; const w = document.getElementById("bl-wait"); if (w) w.style.display = "none";
+}
+function _lockAct(e) {
+  const lock = document.getElementById("break-lock"); if (!lock || lock.style.display === "none") return;
+  if (e.isTrusted === false || e.repeat || Date.now() < _lockRevealAt) return;
+  if (e.type === "mousemove") {
+    if (!_lockPt) { _lockPt = [e.clientX, e.clientY]; return; }
+    if (Math.abs(e.clientX - _lockPt[0]) + Math.abs(e.clientY - _lockPt[1]) <= 6) return;
+  }
+  _lockReveal();
+}
+function armLockReveal() {
+  const pk = document.getElementById("bl-picker"), w = document.getElementById("bl-wait");
+  if (pk) pk.style.display = "none"; if (w) w.style.display = "block";
+  _lockRevealAt = Date.now() + 1500; _lockPt = null;
+  if (!_lockRevealOn) { ["mousemove", "keydown", "mousedown", "touchstart", "wheel"].forEach(t => document.addEventListener(t, _lockAct, {passive: true, capture: true})); _lockRevealOn = true; }
 }
 function breakReasonChanged() {
   const v = document.getElementById("bl-reason").value, o = document.getElementById("bl-other");
@@ -10343,6 +10365,8 @@ async function saveRow(orderId, btn) {
     <h2 style="margin:2px 0 2px; color:#0b2545;">Screen locked</h2>
     <div id="bl-sub" style="font-size:13px; color:#555; margin-bottom:6px;"></div>
     <div id="bl-timer" style="font-size:30px; font-weight:700; color:#f26a21; margin:6px 0 6px; font-variant-numeric:tabular-nums;">00:00</div>
+    <div id="bl-wait" style="font-size:14px; color:#555; margin:8px 0 4px;">Move the mouse or press any key to continue</div>
+    <div id="bl-picker" style="display:none;">
     <div id="bl-usage" style="font-size:12.5px; color:#555; margin:0 0 12px; min-height:16px;"></div>
     <div style="font-size:14px; margin-bottom:8px;">Select the reason for your break:</div>
     <div id="bl-types" style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;"></div>
@@ -10351,6 +10375,7 @@ async function saveRow(orderId, btn) {
     <div style="height:6px;"></div>
     <button id="bl-resume" class="action-btn" disabled onclick="resumeFromBreak()" style="width:100%; padding:11px; font-size:15px; background:#f26a21;">Resume Work</button>
     <div id="bl-note" style="font-size:11px; color:#8a6d00; margin-top:6px;"></div>
+    </div>
     <div id="bl-msg" style="font-size:12px; color:#b23b3b; margin-top:8px; min-height:14px;"></div>
   </div>
 </div>
