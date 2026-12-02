@@ -531,6 +531,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
           <button class="nav-menu-item nav-sub-item" id="nav-insights-btn" style="display:none;" onclick="navTo('insights')">Insights</button>
           <button class="nav-menu-item nav-sub-item" id="nav-live-btn" style="display:none;" onclick="navTo('live')">Today Live</button>
           <button class="nav-menu-item nav-sub-item" id="nav-away-btn" style="display:none;" onclick="navTo('away')">Away Now</button>
+          <button class="nav-menu-item nav-sub-item" id="nav-fake-btn" style="display:none;" onclick="navTo('fake')">Input integrity</button>
         </div>
         <button class="nav-menu-item" id="nav-holidays-btn" onclick="navTo('holidays')">📅 Holidays</button>
         <button class="nav-menu-item" id="nav-profile-btn" style="display:none;" onclick="navTo('profile')">👤 My Profile</button>
@@ -742,6 +743,17 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
   <div style="padding: 0 16px 16px 16px;">
     <div id="under-construction-banner" style="display:none; background:#fff3cd; border:1px solid #ffe08a; color:#7a5c00; padding:14px 18px; border-radius:8px; margin-bottom:14px; font-size:14px;">
       🚧 <strong>This process is under construction.</strong> Full functionality is still being rolled out here — some things may not work as expected yet.
+    </div>
+    <div id="fake-panel" class="fbar" style="display:none; flex-direction:column; gap:12px;">
+      <div style="display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap;">
+        <h3 style="margin:0;">&#128737; Input integrity</h3>
+        <label style="font-size:12px;">From <input type="date" id="fk-from"></label>
+        <label style="font-size:12px;">To <input type="date" id="fk-to"></label>
+        <button class="action-btn" onclick="loadFake()">Show</button>
+        <span id="fk-count" style="font-size:13px; color:#555;"></span>
+      </div>
+      <div style="font-size:12px; color:#666;">Caught by the Break Helper: a key or mouse button held down for 15+ seconds, a mouse-jiggler pattern, or software-generated input. These do not count as activity, so the screen still auto-locks.</div>
+      <div id="fk-body" style="overflow:auto;"></div>
     </div>
     <div id="away-panel" class="fbar" style="display:none; flex-direction:column; gap:12px;">
       <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
@@ -2795,7 +2807,20 @@ function _bkKey() { return "wfh_break_" + (typeof myUserId !== "undefined" && my
 function _bkGet() { try { return JSON.parse(localStorage.getItem(_bkKey()) || "null"); } catch (e) { return null; } }
 function _bkSet(v) { try { if (v) localStorage.setItem(_bkKey(), JSON.stringify(v)); else localStorage.removeItem(_bkKey()); } catch (e) {} }
 function _fmtDur(sec) { sec = Math.max(0, Math.floor(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60, p = n => String(n).padStart(2, "0"); return (h ? p(h) + ":" : "") + p(m) + ":" + p(s); }
-function breakNoteActivity() { if (!_bkGet()) breakLastActivity = Date.now(); }
+function breakNoteActivity(e) {
+  if (_bkGet()) return;
+  // Browser-only fallback: ignore script-made events and a key that is simply held down (auto-repeat).
+  if (e && (e.isTrusted === false || e.repeat)) return;
+  breakLastActivity = Date.now();
+}
+// Fake-activity guard: the helper reports stuck keys / held buttons / jiggler / injected input.
+const ACT_SENT = {};
+function reportActivity(kind, detail, idleSec, locked) {
+  const now = Date.now();
+  if (ACT_SENT[kind] && now - ACT_SENT[kind] < 600000) return;
+  ACT_SENT[kind] = now;
+  try { authFetch("/breaks/activity-flag", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({kind, detail, idle_seconds: Math.round(idleSec), locked})}); } catch (e) {}
+}
 async function startBreakMonitor() {
   if (role !== "colleague") return;
   try { const me = await authFetch("/auth/me"); if (me.ok) sessionStorage.setItem("wfh_shift", (await me.json()).shift || ""); } catch (e) {}
@@ -2816,6 +2841,8 @@ async function startBreakMonitor() {
     // (or a local server) can report it; otherwise only activity in this page counts.
     const sysIdle = await systemIdleMs();
     if (sysIdle !== null) {
+      const sp = window.__idleSusp;
+      if (sp && sp.kind) reportActivity(sp.kind, sp.detail, sysIdle / 1000, sysIdle >= breakIdleMinutes * 60000);
       if (sysIdle >= breakIdleMinutes * 60000) lockForBreak(Date.now() - sysIdle, "auto");
       return;
     }
@@ -2862,7 +2889,7 @@ async function refreshIdleSource() {
 }
 async function systemIdleMs() {
   try {
-    if (idleSource === "helper") { const r = await fetch(HELPER_URL + "/idle"); if (r.ok) return (await r.json()).idle_seconds * 1000; idleSource = ""; }
+    if (idleSource === "helper") { const r = await fetch(HELPER_URL + "/idle"); if (r.ok) { const d = await r.json(); window.__idleSusp = d.suspicious ? {kind: d.suspicious, detail: d.detail || ""} : null; return d.idle_seconds * 1000; } idleSource = ""; }
     else if (idleSource === "server") { const r = await authFetch("/breaks/idle"); if (r.ok) { const d = await r.json(); if (d.idle_seconds !== null) return d.idle_seconds * 1000; } idleSource = ""; }
   } catch (e) { idleSource = ""; }
   return null;
@@ -3071,13 +3098,39 @@ async function loadBreakIdleInput() {
 let awayRows = [], awayLoadHandle = null, awayTickHandle = null;
 function hideAwayPanel() {
   const p = document.getElementById("away-panel"); if (p) p.style.display = "none";
+  const fp = document.getElementById("fake-panel"); if (fp) fp.style.display = "none";
   if (awayLoadHandle) clearInterval(awayLoadHandle); awayLoadHandle = null;
   if (awayTickHandle) clearInterval(awayTickHandle); awayTickHandle = null;
+}
+async function showFakeView() {
+  viewMode = "fake";
+  ["toolbar", "production-bar", "batch-bar", "orders-dash-bar", "audit-bar", "clients-view-bar", "import-exc-bar", "onshore-bar",
+   "share-bar", "admin-panel", "dashboard-panel", "under-construction-banner", "perf-panel", "p835-panel", "brk-panel", "aging-panel", "live-panel", "ins-panel", "away-panel"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; });
+  shareMode = false; selectedForShare.clear();
+  document.getElementById("grid-container").innerHTML = "";
+  const iso = d => d.toLocaleDateString("en-CA", {timeZone: "Asia/Kolkata"}), now = new Date();
+  if (!document.getElementById("fk-from").value) { document.getElementById("fk-from").value = iso(new Date(now.getTime() - 6 * 86400000)); document.getElementById("fk-to").value = iso(now); }
+  document.getElementById("fake-panel").style.display = "flex";
+  await loadFake();
+}
+async function loadFake() {
+  const q = new URLSearchParams({date_from: document.getElementById("fk-from").value, date_to: document.getElementById("fk-to").value});
+  const r = await authFetch("/breaks/activity-flags?" + q);
+  const body = document.getElementById("fk-body");
+  if (!r.ok) { body.innerHTML = '<div style="padding:12px;color:#c62828;">Could not load.</div>'; return; }
+  const rows = await r.json();
+  document.getElementById("fk-count").textContent = rows.length + " event(s)";
+  if (!rows.length) { body.innerHTML = '<div style="padding:14px; color:#555;">No fake-activity events in this period.</div>'; return; }
+  const per = {}; rows.forEach(x => { per[x.employee] = (per[x.employee] || 0) + 1; });
+  const top = Object.entries(per).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([n, c]) => `<span class="badge" style="margin-right:6px;">${_esc(n)}: ${c}</span>`).join("");
+  const fmt = iso => new Date(iso).toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: true});
+  body.innerHTML = `<div style="margin-bottom:8px;">${top}</div><table class="grid" style="width:100%;"><thead><tr><th>When (IST)</th><th>Employee</th><th>Team Lead</th><th>What</th><th>Detail</th><th>Idle (min)</th><th>Locked</th></tr></thead><tbody>` +
+    rows.map(x => `<tr><td>${fmt(x.at)}</td><td>${_esc(x.employee)}</td><td>${_esc(x.team_lead)}</td><td>${_esc(x.label)}</td><td>${_esc(x.detail)}</td><td>${Math.round(x.idle_seconds / 60)}</td><td>${x.locked ? "Yes" : "No"}</td></tr>`).join("") + `</tbody></table>`;
 }
 async function showAwayView() {
   viewMode = "away";
   ["toolbar", "production-bar", "batch-bar", "orders-dash-bar", "audit-bar", "clients-view-bar", "import-exc-bar", "onshore-bar",
-   "share-bar", "admin-panel", "dashboard-panel", "under-construction-banner", "perf-panel", "p835-panel", "brk-panel", "aging-panel", "live-panel", "ins-panel"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; });
+   "share-bar", "admin-panel", "dashboard-panel", "under-construction-banner", "perf-panel", "p835-panel", "brk-panel", "aging-panel", "live-panel", "ins-panel", "fake-panel"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; });
   shareMode = false; selectedForShare.clear();
   document.getElementById("grid-container").innerHTML = "";
   document.getElementById("away-panel").style.display = "flex";
@@ -3446,7 +3499,7 @@ function _agCsv(rows) { return rows.map(r => r.map(c => { c = c == null ? "" : S
 async function showAgingView() {
   viewMode = "aging";
   ["toolbar", "production-bar", "batch-bar", "orders-dash-bar", "audit-bar", "clients-view-bar", "import-exc-bar", "onshore-bar",
-   "share-bar", "admin-panel", "dashboard-panel", "under-construction-banner", "perf-panel", "p835-panel", "brk-panel", "away-panel", "live-panel", "ins-panel"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; });
+   "share-bar", "admin-panel", "dashboard-panel", "under-construction-banner", "perf-panel", "p835-panel", "brk-panel", "away-panel", "live-panel", "ins-panel", "fake-panel"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; });
   shareMode = false; selectedForShare.clear();
   document.getElementById("grid-container").innerHTML = "";
   const sel = document.getElementById("ag-proc");
@@ -3937,7 +3990,7 @@ function _fmtMin(m) { m = Math.round(m || 0); const h = Math.floor(m / 60); retu
 async function showBreaksView() {
   viewMode = "breaks";
   ["toolbar", "production-bar", "batch-bar", "orders-dash-bar", "audit-bar", "clients-view-bar", "import-exc-bar", "onshore-bar",
-   "share-bar", "admin-panel", "dashboard-panel", "under-construction-banner", "perf-panel", "p835-panel", "away-panel", "live-panel", "ins-panel"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; });
+   "share-bar", "admin-panel", "dashboard-panel", "under-construction-banner", "perf-panel", "p835-panel", "fake-panel", "away-panel", "live-panel", "ins-panel", "fake-panel"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; });
   shareMode = false; selectedForShare.clear();
   document.getElementById("grid-container").innerHTML = "";
   const f = document.getElementById("brk-from"), t = document.getElementById("brk-to");
@@ -5074,6 +5127,7 @@ function showApp() {
   document.getElementById("nav-835-btn").style.display = (role === "team_lead" || role === "admin" || role === "super_admin") ? "block" : "none";
   document.getElementById("nav-breaks-btn").style.display = (role === "colleague" || role === "team_lead" || role === "admin" || role === "super_admin") ? "block" : "none";
   document.getElementById("nav-away-btn").style.display = (role === "team_lead" || role === "admin" || role === "super_admin") ? "block" : "none";
+  document.getElementById("nav-fake-btn").style.display = (role === "team_lead" || role === "admin" || role === "super_admin") ? "block" : "none";
   document.getElementById("nav-live-btn").style.display = (role === "team_lead" || role === "admin" || role === "super_admin") ? "block" : "none";
   document.getElementById("nav-insights-btn").style.display = (role === "team_lead" || role === "admin" || role === "super_admin") ? "block" : "none";
   document.getElementById("break-btn").style.display = role === "colleague" ? "inline-flex" : "none";
@@ -5086,7 +5140,7 @@ function showApp() {
 
   applyProcessMenu();
   syncBreakGroup();
-  if (role === "quality" || isTeamRole()) { ["nav-break-group-btn","nav-breaks-btn","nav-away-btn","nav-live-btn","nav-insights-btn","break-btn"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; }); }
+  if (role === "quality" || isTeamRole()) { ["nav-break-group-btn","nav-breaks-btn","nav-away-btn","nav-fake-btn","nav-live-btn","nav-insights-btn","break-btn"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; }); }
   if (noProcessUser()) { showBreaksView(); return; }
   if (currentProcessId) {
     if (role === "quality") showProductionView();
@@ -5113,7 +5167,7 @@ function toggleBreakSub(event) {
 }
 function syncBreakGroup() {
   const vis = id => { const e = document.getElementById(id); return e && e.style.display !== "none"; };
-  document.getElementById("nav-break-group-btn").style.display = (vis("nav-breaks-btn") || vis("nav-away-btn") || vis("nav-live-btn") || vis("nav-insights-btn")) ? "block" : "none";
+  document.getElementById("nav-break-group-btn").style.display = (vis("nav-breaks-btn") || vis("nav-fake-btn") || vis("nav-away-btn") || vis("nav-live-btn") || vis("nav-insights-btn")) ? "block" : "none";
 }
 function noProcessUser() {
   return myProcesses.length === 0 && (role === "colleague" || role === "team_lead" || role === "admin");
@@ -5145,10 +5199,10 @@ document.addEventListener("click", (event) => {
 });
 
 function navTo(dest) {
-  if ((dest === "breaks" || dest === "away" || dest === "live" || dest === "insights") && (role === "quality" || isTeamRole())) dest = role === "quality" ? "production" : "onshore";
+  if ((dest === "breaks" || dest === "away" || dest === "fake" || dest === "live" || dest === "insights") && (role === "quality" || isTeamRole())) dest = role === "quality" ? "production" : "onshore";
   if (dest === "actlog" && !(role === "team_lead" || role === "admin" || role === "super_admin")) dest = "home";
   if (dest === "aging" && !(role === "team_lead" || role === "admin" || role === "super_admin")) dest = "home";
-  if (noProcessUser() && dest !== "aging" && dest !== "breaks" && dest !== "away" && dest !== "live" && dest !== "insights") dest = "breaks";
+  if (noProcessUser() && dest !== "aging" && dest !== "breaks" && dest !== "away" && dest !== "fake" && dest !== "live" && dest !== "insights") dest = "breaks";
   document.getElementById("nav-menu").style.display = "none";
   document.getElementById("onshore-bar").style.display = "none";
   if (!currentProcessId && myProcesses.length > 1 && !isTeamRole() && ["active", "production"].includes(dest)) {
@@ -5174,6 +5228,7 @@ function navTo(dest) {
   else if (dest === "p835") show835View();
   else if (dest === "breaks") showBreaksView();
   else if (dest === "away") showAwayView();
+  else if (dest === "fake") showFakeView();
   else if (dest === "live") showLiveView();
   else if (dest === "insights") showInsightsView();
   else if (dest === "onshore") showOnshoreView();
