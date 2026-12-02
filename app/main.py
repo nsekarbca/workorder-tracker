@@ -872,6 +872,57 @@ def system_idle(request: Request, current_user: models.User = Depends(auth.requi
     return {"idle_seconds": syslock.idle_seconds()}
 
 
+ACT_KINDS = {"key_held": "Key held down", "button_held": "Mouse button held down", "jiggler": "Mouse jiggler pattern", "injected": "Software-generated input"}
+
+
+@app.post("/breaks/activity-flag")
+def activity_flag(payload: dict, current_user: models.User = Depends(auth.require_role("colleague")), db: Session = Depends(get_db)):
+    """The Break Helper saw fake activity on this PC. One row per kind per 10 minutes."""
+    kind = str((payload or {}).get("kind") or "")
+    if kind not in ACT_KINDS:
+        raise HTTPException(status_code=400, detail="Unknown kind")
+    now = datetime.utcnow()
+    recent = db.query(models.ActivityFlag).filter(
+        models.ActivityFlag.user_id == current_user.id, models.ActivityFlag.kind == kind,
+        models.ActivityFlag.at >= now - timedelta(minutes=10)).first()
+    if recent:
+        return {"ok": True, "duplicate": True}
+    try:
+        idle = max(0, min(int(payload.get("idle_seconds") or 0), 86400))
+    except (TypeError, ValueError):
+        idle = 0
+    db.add(models.ActivityFlag(user_id=current_user.id, kind=kind, detail=str(payload.get("detail") or "")[:200],
+                               at=now, idle_seconds=idle, locked=bool(payload.get("locked"))))
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/breaks/activity-flags")
+def activity_flags(
+    date_from: Optional[str] = None, date_to: Optional[str] = None,
+    current_user: models.User = Depends(auth.require_role("team_lead", "admin", "manager", "super_admin")),
+    db: Session = Depends(get_db),
+):
+    """Fake-activity events for the people this user may see (default: last 7 days, IST dates)."""
+    ist = timezone(timedelta(hours=5, minutes=30))
+    today = datetime.now(ist).date()
+    try:
+        d1 = date.fromisoformat(date_from) if date_from else today - timedelta(days=6)
+        d2 = date.fromisoformat(date_to) if date_to else today
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Bad date")
+    lo = datetime.combine(d1, datetime.min.time()) - timedelta(hours=5, minutes=30)
+    hi = datetime.combine(d2 + timedelta(days=1), datetime.min.time()) - timedelta(hours=5, minutes=30)
+    users = {u.id: u for u in _batch_visible_colleagues(db, current_user)}
+    rows = (db.query(models.ActivityFlag).filter(models.ActivityFlag.user_id.in_(list(users) or [-1]),
+            models.ActivityFlag.at >= lo, models.ActivityFlag.at < hi).order_by(models.ActivityFlag.at.desc()).limit(2000).all())
+    return [{
+        "id": r.id, "employee": users[r.user_id].full_name, "employee_id": users[r.user_id].employee_id,
+        "team_lead": users[r.user_id].reporting_manager or "", "kind": r.kind, "label": ACT_KINDS.get(r.kind, r.kind),
+        "detail": r.detail or "", "at": r.at.isoformat() + "Z", "idle_seconds": r.idle_seconds or 0, "locked": bool(r.locked),
+    } for r in rows]
+
+
 @app.get("/breaks/lock-status")
 def lock_system_status(request: Request, current_user: models.User = Depends(auth.require_role("colleague"))):
     if not _local_request(request):

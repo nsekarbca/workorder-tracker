@@ -823,3 +823,15 @@ class OrgSubDepartment(Base):
     id = Column(Integer, primary_key=True, index=True)
     department_id = Column(Integer, ForeignKey("org_departments.id"), nullable=False, index=True)
     name = Column(String, nullable=False)
+
+
+class ActivityFlag(Base):
+    """Fake-activity events caught by the Break Helper (held key / held mouse button / jiggler / injected input)."""
+    __tablename__ = "activity_flags"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    kind = Column(String, nullable=False)          # key_held | button_held | jiggler | injected
+    detail = Column(String, default="")
+    at = Column(DateTime, nullable=False, index=True)
+    idle_seconds = Column(Integer, default=0)       # genuine idle at the time of the flag
+    locked = Column(Boolean, default=False)         # did the screen auto-lock because of it
