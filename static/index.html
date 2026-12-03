@@ -502,6 +502,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
 
 <div id="app">
   <div id="sticky-top">
+    <div id="holiday-ticker" title="Holidays this month (hover to pause)"></div>
     <header>
       <div class="brand">
         <button id="menu-btn" class="menu-btn" onclick="toggleMenu(event)" aria-label="Menu">☰</button>
@@ -1065,7 +1066,6 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
         <div id="updates-list"><p style="color:#888; font-size:13px; margin:0;">Loading...</p></div>
       </div>
     </div>
-      <div id="holiday-ticker" title="Holidays this month (hover to pause)"></div>
     <div id="admin-panel" style="display:none;">
       <div class="od-tabs" style="margin-top:0;">
         <button class="od-tab active" id="admin-tab-users-btn" onclick="adminSetTab('users')">Users</button>
@@ -2817,8 +2817,9 @@ function breakNoteActivity(e) {
 const ACT_SENT = {};
 function reportActivity(kind, detail, idleSec, locked) {
   const now = Date.now();
-  if (ACT_SENT[kind] && now - ACT_SENT[kind] < 600000) return;
-  ACT_SENT[kind] = now;
+  const k2 = kind + (locked ? "!" : "");
+  if (ACT_SENT[k2] && now - ACT_SENT[k2] < 600000) return;
+  ACT_SENT[k2] = now;
   try { authFetch("/breaks/activity-flag", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({kind, detail, idle_seconds: Math.round(idleSec), locked})}); } catch (e) {}
 }
 async function startBreakMonitor() {
