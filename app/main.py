@@ -886,6 +886,9 @@ def activity_flag(payload: dict, current_user: models.User = Depends(auth.requir
         models.ActivityFlag.user_id == current_user.id, models.ActivityFlag.kind == kind,
         models.ActivityFlag.at >= now - timedelta(minutes=10)).first()
     if recent:
+        if payload.get("locked") and not recent.locked:    # the same episode later led to the auto-lock
+            recent.locked = True
+            db.commit()
         return {"ok": True, "duplicate": True}
     try:
         idle = max(0, min(int(payload.get("idle_seconds") or 0), 86400))
