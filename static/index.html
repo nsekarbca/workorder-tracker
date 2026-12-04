@@ -7630,6 +7630,7 @@ function populateUserProcesses(forceSelected) {
   const ready = orgChosen();
   const list = (allProcesses || []).filter(p => keep.has(p.id) || (ready && (!pj || p.project === pj) && (!dp || p.department === dp) && (!sb.length || sb.includes(p.sub_department))));
   sel.innerHTML = list.map(p => `<option value="${p.id}" ${keep.has(p.id) ? "selected" : ""}>${_esc(p.name)}${p.sub_department ? " \u2013 " + _esc(p.sub_department) : ""}</option>`).join("");
+  if (!list.length) sel.innerHTML = `<option value="" disabled>${ready ? "(no processes for this selection)" : "(choose project, department and sub department first)"}</option>`;
   const h = document.getElementById("nu-proc-hint");
   if (h) h.textContent = !ready ? "Choose Project, Department and Sub department first" : (pj || dp || sb.length) ? list.length + " process(es) in " + [pj, dp, sb.join(" + ")].filter(Boolean).join(" / ") : "Choose Project / Department / Sub department to narrow the list";
 }
