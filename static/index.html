@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WorkFlow Hub</title>
 <script>
-(function(){try{var t=localStorage.getItem("wfh_theme");if(!t&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches)t="dark";if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();
+(function(){try{var t=localStorage.getItem("wfh_theme");if(!t&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches)t="dark";if(t==="dark")document.documentElement.setAttribute("data-theme","dark");var l=localStorage.getItem("wfh_look");if(l==="modern")document.documentElement.setAttribute("data-look","modern");}catch(e){}})();
 </script>
 <style>
   html { background:#f4f4f6; }
@@ -510,6 +510,46 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
   /* footer */
   #app-footer { color: #7b869b; }
   @media (prefers-reduced-motion: reduce) { .fbar, .nav-menu { animation: none; } .action-btn, tbody tr { transition: none; } }
+  /* ===== "Modern app" look (switch with the palette button, bottom right) ===== */
+  #look-toggle { position:fixed; right:62px; bottom:14px; z-index:9999; width:40px; height:40px; border-radius:50%; border:1px solid #c9d2e3; background:#fff; font-size:18px; line-height:1; cursor:pointer; box-shadow:0 2px 8px rgba(0,0,0,.25); }
+  #look-toggle:hover { background:#f4f4f6; }
+  #look-menu { position:fixed; right:14px; bottom:62px; z-index:9999; width:230px; background:#fff; border:1px solid #dde3ee; border-radius:14px; box-shadow:0 12px 36px rgba(11,37,69,.28); padding:10px; display:none; color:#1b2437; }
+  #look-menu h4 { margin:2px 6px 8px; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:#00398a; }
+  #look-menu button { display:flex; gap:10px; align-items:center; width:100%; text-align:left; padding:9px 10px; border:2px solid transparent; border-radius:10px; background:#f6f8fc; cursor:pointer; margin-bottom:6px; font-size:13px; color:#1b2437; }
+  #look-menu button small { display:block; color:#7b869b; font-size:11px; }
+  #look-menu button.on { border-color:#f26a21; background:#fff4ec; }
+  #look-menu .sw { width:30px; height:30px; border-radius:8px; flex:0 0 30px; }
+  @media print { #look-toggle, #look-menu { display:none; } }
+  html[data-look="modern"] { --navy: #14213d; --accent: #4f7cff; background: #f4f6fb; }
+  html[data-look="modern"] body { background: #f4f6fb; font-family: "Inter", "Segoe UI", system-ui, Arial, sans-serif; }
+  html[data-look="modern"] header { border-bottom: none; background: rgba(255,255,255,.85); box-shadow: 0 1px 0 #e7ebf3; border-radius: 0 0 16px 16px; }
+  html[data-look="modern"] header .app-title { border-left-color: #4f7cff; }
+  html[data-look="modern"] header .app-title em { color: #4f7cff; }
+  html[data-look="modern"] .fbar { border: none; border-radius: 18px; box-shadow: 0 2px 6px rgba(20,33,61,.04), 0 10px 30px rgba(20,33,61,.07); }
+  html[data-look="modern"] .fbar > h3 { color: #14213d; border-bottom-color: #eef1f7; }
+  html[data-look="modern"] .fbar label { color: #5b6784; }
+  html[data-look="modern"] .action-btn, html[data-look="modern"] #login-screen button { border-radius: 999px; background: #14213d; padding: 9px 18px; }
+  html[data-look="modern"] .fbar .action-btn[onclick*="oad" i], html[data-look="modern"] .fbar .action-btn[onclick*="efresh" i] { background: #4f7cff; }
+  html[data-look="modern"] input[type=text], html[data-look="modern"] input[type=search], html[data-look="modern"] input[type=number], html[data-look="modern"] input[type=date], html[data-look="modern"] input[type=email], html[data-look="modern"] input[type=password], html[data-look="modern"] input:not([type]), html[data-look="modern"] select, html[data-look="modern"] textarea { border-radius: 12px; background: #f7f9fd; border-color: #e1e6f0; }
+  html[data-look="modern"] input:focus, html[data-look="modern"] select:focus, html[data-look="modern"] textarea:focus { background: #fff; border-color: #4f7cff; box-shadow: 0 0 0 4px rgba(79,124,255,.15); }
+  html[data-look="modern"] thead th { background: #eef2fb; color: #14213d; border-color: #e3e8f4; border-top: none; font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: .05em; }
+  html[data-look="modern"] th, html[data-look="modern"] td { border-right: none; border-left: none !important; border-color: #eef1f7; }
+  html[data-look="modern"] tbody tr:hover { background: #f1f5ff !important; }
+  html[data-look="modern"] tr:nth-child(even) { background: #fff; }
+  html[data-look="modern"] header select, html[data-look="modern"] #header-process-select { background: #4f7cff !important; color: #fff !important; border: none !important; border-radius: 999px !important; }
+  html[data-look="modern"] #app-footer { color: #8a94ab; }
+  html[data-look="modern"] #look-toggle, html[data-look="modern"] #theme-toggle { box-shadow: 0 4px 14px rgba(20,33,61,.18); border-color: #e1e6f0; }
+  @media (min-width: 821px) {
+    /* left sidebar navigation */
+    html[data-look="modern"] #app { padding-left: 262px !important; }
+    html[data-look="modern"] .menu-btn { display: none; }
+    html[data-look="modern"] #nav-menu { display: block !important; position: fixed; left: 0; top: 0; bottom: 0; width: 238px; min-width: 0; max-height: none; overflow-y: auto; border: none; border-radius: 0 22px 22px 0; background: linear-gradient(180deg, #14213d 0%, #1c2f5a 100%); box-shadow: 6px 0 30px rgba(20,33,61,.22); padding: 78px 10px 20px; z-index: 60; animation: none; }
+    html[data-look="modern"] #nav-menu::before { content: "WorkFlow Hub"; position: absolute; left: 22px; top: 24px; font-size: 19px; font-weight: 800; color: #fff; letter-spacing: .3px; }
+    html[data-look="modern"] .nav-menu-item { color: #cfd8ee; border-radius: 12px; border-left: none; margin: 2px 0; padding: 10px 14px; font-size: 13.5px; }
+    html[data-look="modern"] .nav-menu-item:hover { background: rgba(255,255,255,.10); color: #fff; padding-left: 18px; }
+    html[data-look="modern"] .nav-sub-item { background: transparent !important; padding-left: 34px !important; color: #aebbe0; }
+    html[data-look="modern"] #sticky-top { margin-left: 0; }
+  }
   /* Text version of the Ventra Health logo (used only when logo.png can't load): VENTRA with a small orange "Health" under it */
   .vh-mark, header .brand .wordmark.vh-mark { display: inline-block; position: relative; font-family: "Montserrat", "Segoe UI", Arial, sans-serif; font-weight: 700; font-size: 24px; letter-spacing: .22em; line-height: 1; color: #1a3a8a; padding-bottom: 13px; margin-right: -.22em; }
   .vh-mark span, header .brand .wordmark.vh-mark span { position: absolute; right: .22em; bottom: 0; font-size: 10px; font-weight: 600; letter-spacing: .2em; color: #f26a21; }
@@ -10560,11 +10600,23 @@ async function saveRow(orderId, btn) {
     <div id="bl-msg" style="font-size:12px; color:#b23b3b; margin-top:8px; min-height:14px;"></div>
   </div>
 </div>
+<button id="look-toggle" onclick="toggleLookMenu(event)" title="Change look" aria-label="Change look">&#127912;</button>
+<div id="look-menu">
+  <h4>Look &amp; feel</h4>
+  <button data-look="classic" onclick="setLook('classic')"><span class="sw" style="background:linear-gradient(135deg,#0b2545,#f26a21)"></span><span>Classic<small>Navy &amp; orange, top menu</small></span></button>
+  <button data-look="modern" onclick="setLook('modern')"><span class="sw" style="background:linear-gradient(135deg,#14213d,#4f7cff)"></span><span>Modern app<small>Sidebar, soft cards, rounded</small></span></button>
+  <div style="font-size:11px;color:#7b869b;margin:2px 6px 0;">Use the moon button for dark mode. On phones the top menu is always used.</div>
+</div>
 <button id="theme-toggle" onclick="toggleTheme()" title="Switch light / dark mode" aria-label="Switch light or dark mode"></button>
 <script>
 function _themeIcon(){var b=document.getElementById("theme-toggle");if(b)b.textContent=document.documentElement.getAttribute("data-theme")==="dark"?"\u2600":"\u263E";}
 function toggleTheme(){var d=document.documentElement,dark=d.getAttribute("data-theme")==="dark";if(dark)d.removeAttribute("data-theme");else d.setAttribute("data-theme","dark");try{localStorage.setItem("wfh_theme",dark?"light":"dark");}catch(e){}_themeIcon();}
 _themeIcon();
+function setLook(l){var d=document.documentElement;if(l==="modern")d.setAttribute("data-look","modern");else d.removeAttribute("data-look");try{localStorage.setItem("wfh_look",l);}catch(e){}_lookMark();var m=document.getElementById("look-menu");if(m)m.style.display="none";if(typeof fitWelcome==="function")setTimeout(fitWelcome,50);}
+function _lookMark(){var cur=document.documentElement.getAttribute("data-look")==="modern"?"modern":"classic";document.querySelectorAll("#look-menu button").forEach(function(b){b.classList.toggle("on",b.getAttribute("data-look")===cur);});}
+function toggleLookMenu(e){if(e)e.stopPropagation();var m=document.getElementById("look-menu");m.style.display=m.style.display==="block"?"none":"block";_lookMark();}
+document.addEventListener("click",function(e){var m=document.getElementById("look-menu");if(m&&m.style.display==="block"&&!m.contains(e.target))m.style.display="none";});
+_lookMark();
 </script>
 </body>
 </html>
