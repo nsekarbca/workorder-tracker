@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b2545'/%3E%3Cpath d='M10 20l9 26 8-18 8 18 9-26' fill='none' stroke='%23fff' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='50' cy='16' r='6' fill='%23f26a21'/%3E%3C/svg%3E">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WorkFlow Hub</title>
 <script>
@@ -456,6 +457,8 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
   #welcome-card { min-height: 300px; }
   #welcome-card .wc-hero { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; }
   #welcome-card .wc-tips { flex: 0 0 auto; }
+  body.welcome-on #dashboard-panel { margin-bottom: 0 !important; }
+  body.welcome-on #app-footer { padding-top: 0; padding-bottom: 10px; }
   #welcome-card .wc-hero > * { align-self: stretch !important; text-align: center; max-width: 100%; box-sizing: border-box; }
   #welcome-card .wc-hero > .wc-date, #welcome-card .wc-hero > .wc-wave { align-self: center !important; }
   #welcome-card .wc-hero > .wc-orb { align-self: auto !important; }
@@ -8958,6 +8961,7 @@ function applyHomeCards() {
   if (cel) cel.style.display = showCel ? "block" : "none";
   if (wel) {
     wel.style.display = (!showUpd && !showCel) ? "flex" : "none";
+    document.body.classList.toggle("welcome-on", !showUpd && !showCel);
     const sub = document.getElementById("welcome-sub");
     if (sub) sub.textContent = (fullName || "") + (myProcesses.length ? " \u2014 select a process above to get started." : " \u2014 use the menu to get started.");
     const h = new Date(new Date().toLocaleString("en-US", {timeZone: "Asia/Kolkata"})).getHours();
@@ -8972,9 +8976,9 @@ function fitWelcome() {
   if (!w || getComputedStyle(w).display === "none") return;
   w.style.minHeight = "0";
   const ft = document.querySelector("footer, .footer, #app-footer");
-  const footH = ft ? ft.getBoundingClientRect().height + 24 : 90;
-  const top = w.getBoundingClientRect().top + window.scrollY;
-  w.style.minHeight = Math.max(260, window.innerHeight - top - footH - 28) + "px";
+  const bottom = (ft ? ft.getBoundingClientRect().bottom : document.body.getBoundingClientRect().bottom) + 8;   // footer end + small page margin
+  const extra = window.innerHeight - bottom;
+  w.style.minHeight = Math.max(260, Math.round(w.getBoundingClientRect().height + extra)) + "px";
 }
 window.addEventListener("resize", fitWelcome);
 function loadDashboard() {
