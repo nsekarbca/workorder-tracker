@@ -5301,7 +5301,8 @@ function applyProcessMenu() {
   ["nav-switch-process-btn", "switch-process-btn"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; });
   if (!currentProcessId && myProcesses.length > 1 && !isTeamRole()) {
     PROCESS_MENU_IDS.forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; });
-  }
+  }  // Workload & Aging only makes sense for one chosen process.
+  if (!currentProcessId) { const ag = document.getElementById("nav-aging-btn"); if (ag) ag.style.display = "none"; }
 }
 function toggleMenu(event) {
   if (event) event.stopPropagation();
@@ -5319,7 +5320,7 @@ document.addEventListener("click", (event) => {
 function navTo(dest) {
   if ((dest === "breaks" || dest === "away" || dest === "fake" || dest === "live" || dest === "insights") && (role === "quality" || isTeamRole())) dest = role === "quality" ? "production" : "onshore";
   if (dest === "actlog" && !(role === "team_lead" || role === "admin" || role === "super_admin")) dest = "home";
-  if (dest === "aging" && !(role === "team_lead" || role === "admin" || role === "super_admin")) dest = "home";
+  if (dest === "aging" && (!currentProcessId || !(role === "team_lead" || role === "admin" || role === "super_admin"))) dest = "home";
   if (noProcessUser() && dest !== "aging" && dest !== "breaks" && dest !== "away" && dest !== "fake" && dest !== "live" && dest !== "insights") dest = "breaks";
   document.getElementById("nav-menu").style.display = "none";
   document.getElementById("onshore-bar").style.display = "none";
