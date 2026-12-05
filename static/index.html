@@ -8909,12 +8909,16 @@ async function loadOrders() {
 let _celebCount = 0;
 // Before a process is chosen: only Today's Celebrations, or a Welcome card when there are none.
 function applyHomeCards() {
-  const hasProc = !!currentProcessId;
+  const hasProc = !!currentProcessId, single = myProcesses.length === 1;
   const upd = document.getElementById("updates-card"), wel = document.getElementById("welcome-card"), cel = document.getElementById("celebrations-card");
-  if (upd) upd.style.display = hasProc ? "block" : "none";
-  if (cel) cel.style.display = _celebCount ? "block" : "none";
+  // One process: celebrations beside the updates (updates alone if no celebrations).
+  // Several processes: before choosing, celebrations or Welcome; after choosing, only that process's updates.
+  const showUpd = single || hasProc;
+  const showCel = _celebCount > 0 && (single || !hasProc);
+  if (upd) upd.style.display = showUpd ? "block" : "none";
+  if (cel) cel.style.display = showCel ? "block" : "none";
   if (wel) {
-    wel.style.display = (!hasProc && !_celebCount) ? "block" : "none";
+    wel.style.display = (!showUpd && !showCel) ? "block" : "none";
     const sub = document.getElementById("welcome-sub");
     if (sub) sub.textContent = (fullName ? fullName + " \u2014 " : "") + (myProcesses.length ? "select a process above to get started." : "use the menu to get started.");
   }
