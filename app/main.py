@@ -6351,6 +6351,92 @@ UPDATE_CATEGORIES = ("Payer", "Adjustment", "Generic")
 UPDATE_STATUSES = ("Active", "Inactive")
 
 
+CHAMP_KINDS = ("production_champion", "quality_champion", "attendance_champion", "topper")
+_champ_cache = {}
+
+
+def _monthly_champions(db: Session, today: date) -> dict:
+    """
+    On the first working day of a month only, the previous month's champions (empty dict on every other day):
+      production_champion  Production % above 110
+      quality_champion     Quality % exactly 100 (accounts audited, zero errors)
+      attendance_champion  every working day logged in: no leave / sick day and no missed day
+      topper               per department: the highest Production % among colleagues who ALSO have Quality 100%,
+                           Attendance 100%, no late login, no early leave / missing logout and no break over the limit
+    Cached for 10 minutes so the Home screen stays quick.
+    """
+    first = today.replace(day=1)
+    hol = _hol_set(db, first, today)
+    if _is_off_day(today, hol) or any(not _is_off_day(first + timedelta(days=i), hol) for i in range((today - first).days)):
+        return {}
+    ck = today.isoformat()
+    hit = _champ_cache.get(ck)
+    if hit and (datetime.utcnow() - hit[0]).total_seconds() < 600:
+        return hit[1]
+    pm_last = first - timedelta(days=1)
+    pm_first = pm_last.replace(day=1)
+    label = pm_first.strftime("%B %Y")
+    sa = db.query(models.User).filter(models.User.role == "super_admin").first()
+    out = {k: [] for k in CHAMP_KINDS}
+    if sa is None:
+        return out
+    users = {u.id: u for u in db.query(models.User).filter(models.User.role == "colleague", models.User.employment_status == "Active").all()}
+    prod = {}      # uid -> [actual, expected]
+    qual = {}      # uid -> [audited, errors]
+    for r in _batch_base_rows(db, sa, pm_first, pm_last, None, None):
+        uid = r["user_id"]
+        if uid not in users:
+            continue
+        if r.get("_expected"):
+            x = prod.setdefault(uid, [0.0, 0.0])
+            x[0] += r["total_trans_count"] or 0
+            x[1] += r["_expected"]
+        if r["accounts_audited"] and r["accounts_audited"] > 0 and r["errors"] is not None:
+            q = qual.setdefault(uid, [0, 0])
+            q[0] += r["accounts_audited"]
+            q[1] += r["errors"]
+    try:
+        rows = break_month_pack(month=pm_first.strftime("%Y-%m"), current_user=sa, db=db)["rows"]
+    except Exception:
+        rows = []
+    by_name = {}
+    for r in rows:
+        by_name.setdefault((r["employee"], r["employee_id"]), r)
+    for uid, u in users.items():
+        pr = prod.get(uid)
+        prod_pct = round(pr[0] / pr[1] * 100, 1) if pr and pr[1] else None
+        q = qual.get(uid)
+        qual_pct = round((q[0] - q[1]) / q[0] * 100, 1) if q and q[0] else None
+        a = by_name.get((u.full_name, u.employee_id or ""))
+        att_ok = bool(a and a["working_days"] + a["leave"] + a["sick"] > 0 and a["no_login_days"] == 0 and a["leave"] == 0 and a["sick"] == 0
+                      and a["days_present"] >= a["working_days"] > 0)
+        base = {"user_id": uid, "full_name": u.full_name, "department": u.department or "No department"}
+        if prod_pct is not None and prod_pct > 110:
+            out["production_champion"].append({**base, "detail": f"Production {prod_pct:g}% in {label}"})
+        if qual_pct is not None and qual_pct >= 100:
+            out["quality_champion"].append({**base, "detail": f"100% quality in {label}"})
+        if att_ok:
+            out["attendance_champion"].append({**base, "detail": f"100% attendance in {label}"})
+        clean = att_ok and a["late_days"] == 0 and a["break_limit_days"] == 0 and a["long_break_days"] == 0 \
+            and a["no_logout_days"] == 0 and a["left_early_days"] == 0
+        if clean and qual_pct is not None and qual_pct >= 100 and prod_pct is not None:
+            base["_prod"] = prod_pct
+            out["topper"].append(base)
+    best = {}
+    for t in out["topper"]:
+        best.setdefault(t["department"], []).append(t)
+    tops = []
+    for dept, lst in best.items():
+        m = max(x["_prod"] for x in lst)
+        for x in lst:
+            if x["_prod"] == m:
+                tops.append({"user_id": x["user_id"], "full_name": x["full_name"], "department": dept,
+                             "detail": f"Topper of {label} \u00b7 {dept} \u00b7 Production {m:g}%"})
+    out["topper"] = tops
+    _champ_cache[ck] = (datetime.utcnow(), out)
+    return out
+
+
 @app.get("/celebrations/today", response_model=List[schemas.CelebrationPerson])
 def todays_celebrations(
     current_user: models.User = Depends(auth.get_current_user),
@@ -6391,6 +6477,18 @@ def todays_celebrations(
             # of duplicate cards with the same comments/reactions
             # showing under each.
             people_by_id[u.id] = {"user_id": u.id, "full_name": u.full_name, "occasions": occasions}
+
+    try:
+        champs = _monthly_champions(db, today)
+    except Exception as exc:       # a failure here must never hide birthdays / anniversaries
+        print(f"[celebrations] monthly champions skipped: {exc}")
+        champs = {}
+    for kind, lst in champs.items():
+        for c in lst:
+            p = people_by_id.get(c["user_id"])
+            if p is None:
+                p = people_by_id[c["user_id"]] = {"user_id": c["user_id"], "full_name": c["full_name"], "occasions": []}
+            p["occasions"].append({"kind": kind, "years": None, "detail": c["detail"]})
 
     if not people_by_id:
         return []
@@ -6472,7 +6570,7 @@ def add_celebration_comment(
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     today_ist = datetime.now(IST).date()
-    kind = payload.kind if payload.kind in ("birthday", "anniversary", "work_anniversary") else None
+    kind = payload.kind if payload.kind in ("birthday", "anniversary", "work_anniversary") + CHAMP_KINDS else None
     # The same person can't post the same comment twice on the same celebration (case/space-insensitive).
     norm = " ".join(message.split()).lower()
     for prev in db.query(models.CelebrationComment.message, models.CelebrationComment.image_b64).filter(

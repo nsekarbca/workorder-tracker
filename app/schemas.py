@@ -36,6 +36,7 @@ class CelebrationReactRequest(BaseModel):
 class CelebrationOccasion(BaseModel):
     kind: str  # "birthday" or "anniversary"
     years: Optional[int] = None  # anniversaries only, if resolvable
+    detail: Optional[str] = None  # monthly champions: e.g. "Production 118% in November 2026"
 
 
 class CelebrationPerson(BaseModel):
