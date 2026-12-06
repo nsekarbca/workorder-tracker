@@ -296,6 +296,22 @@
   .celeb-tab.birthday.active { background: #d6336c; border-color: #d6336c; color: #fff; }
   .celeb-tab.anniversary.active { background: #2b8a3e; border-color: #2b8a3e; color: #fff; }
   .celeb-tab.work_anniversary.active { background: #1c7ed6; border-color: #1c7ed6; color: #fff; }
+  .celeb-tab.production_champion.active { background: #e8590c; border-color: #e8590c; color: #fff; }
+  .celeb-card2.production_champion { border-top-color: #e8590c; }
+  .celeb-avatar.production_champion { background: #e8590c; }
+  .celeb-tag.production_champion { background: #e8590c; }
+  .celeb-tab.quality_champion.active { background: #7048e8; border-color: #7048e8; color: #fff; }
+  .celeb-card2.quality_champion { border-top-color: #7048e8; }
+  .celeb-avatar.quality_champion { background: #7048e8; }
+  .celeb-tag.quality_champion { background: #7048e8; }
+  .celeb-tab.attendance_champion.active { background: #0b7285; border-color: #0b7285; color: #fff; }
+  .celeb-card2.attendance_champion { border-top-color: #0b7285; }
+  .celeb-avatar.attendance_champion { background: #0b7285; }
+  .celeb-tag.attendance_champion { background: #0b7285; }
+  .celeb-tab.topper.active { background: #c9a227; border-color: #c9a227; color: #fff; }
+  .celeb-card2.topper { border-top-color: #c9a227; }
+  .celeb-avatar.topper { background: #c9a227; }
+  .celeb-tag.topper { background: #c9a227; }
   .celeb-tab.active .celeb-count { background: rgba(255,255,255,.28); color: #fff; }
   .celeb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; max-height: 420px; overflow-y: auto; padding-right: 2px; }
   .celeb-card2 { border: 1px solid #eee; border-top: 3px solid #bbb; border-radius: 8px; padding: 10px 12px; background: #fffdf6; }
@@ -9113,18 +9129,30 @@ const CELEB_KINDS = [
   {k: "birthday", label: "Birthday", icon: "\u{1F382}"},
   {k: "anniversary", label: "Anniversary", icon: "\u{1F38A}"},
   {k: "work_anniversary", label: "Work Anniversary", icon: "\u{1F4BC}"},
+  {k: "production_champion", label: "Production Champion", icon: "\u{1F680}"},
+  {k: "quality_champion", label: "Quality Champion", icon: "\u{1F48E}"},
+  {k: "attendance_champion", label: "Attendance Champion", icon: "\u{1F4C5}"},
+  {k: "topper", label: "Topper of the Month", icon: "\u{1F451}"},
 ];
 
 // ---------- Celebration wish banners (generated pictures; each person on the same day gets a different design) ----------
 const CB_PAL = {
   birthday: [["#ff6a88","#ff99ac","#fff"], ["#7f5af0","#b794f6","#fff"], ["#00b4d8","#48cae4","#fff"], ["#f7971e","#ffd200","#3b2300"], ["#11998e","#38ef7d","#fff"]],
   anniversary: [["#d6336c","#ff8fab","#fff"], ["#7b2cbf","#c77dff","#fff"], ["#b8860b","#f6d365","#3b2a00"], ["#c2185b","#f48fb1","#fff"], ["#1b4965","#62b6cb","#fff"]],
+  production_champion: [["#ff512f","#f09819","#fff"], ["#c31432","#ff6a3d","#fff"], ["#f12711","#f5af19","#fff"], ["#8e0e00","#ff8a00","#fff"], ["#e52d27","#ffb347","#fff"]],
+  quality_champion: [["#0f2027","#2c9fd4","#fff"], ["#1d4350","#a43931","#fff"], ["#0575e6","#00f260","#fff"], ["#4568dc","#b06ab3","#fff"], ["#134e5e","#71b280","#fff"]],
+  attendance_champion: [["#056a4b","#22c58a","#fff"], ["#0f766e","#5eead4","#06352f"], ["#166534","#86efac","#052e16"], ["#047857","#fde047","#fff"], ["#065f46","#34d399","#fff"]],
+  topper: [["#7a5200","#ffd700","#2b1b00"], ["#4a148c","#ffca28","#fff"], ["#1a1a2e","#e0aa3e","#fff"], ["#8d6e00","#fff176","#2b1b00"], ["#3e2723","#ffb300","#fff"]],
   work_anniversary: [["#0b2545","#1c7ed6","#fff"], ["#134e4a","#2dd4bf","#fff"], ["#7c2d12","#f26a21","#fff"], ["#312e81","#818cf8","#fff"], ["#1f2937","#f59e0b","#fff"]],
 };
 const CB_TEXT = {
   birthday: n => ["Happy Birthday", "\u{1F382}"],
   anniversary: n => ["Happy Wedding Anniversary", "\u{1F491}"],
   work_anniversary: n => ["Happy Work Anniversary", "\u{1F3C6}"],
+  production_champion: n => ["Production Champion", "\u{1F680}"],
+  quality_champion: n => ["Quality Champion", "\u{1F48E}"],
+  attendance_champion: n => ["Attendance Champion", "\u{1F4C5}"],
+  topper: n => ["Topper of the Month", "\u{1F451}"],
 };
 function _cbRand(seed) { let x = seed * 9301 + 49297; return () => { x = (x * 9301 + 49297) % 233280; return x / 233280; }; }
 function _cbDeco(kind, v, seed) {
@@ -9154,17 +9182,17 @@ function _cbDeco(kind, v, seed) {
   }
   return o;
 }
-function celebBannerSVG(kind, name, years, v) {
+function celebBannerSVG(kind, name, years, v, detail) {
   const pal = (CB_PAL[kind] || CB_PAL.birthday)[v % 5], [c1, c2, tc] = pal, [title, emoji] = (CB_TEXT[kind] || CB_TEXT.birthday)(name);
   const nm = String(name || ""), fs = nm.length > 26 ? 24 : nm.length > 18 ? 30 : 36;
-  const sub = kind === "birthday" ? "Wishing you a day full of joy & success" : kind === "anniversary" ? (years ? years + " year" + (years === 1 ? "" : "s") + " of togetherness — wishing you many more" : "Wishing you a lifetime of love & happiness") : (years ? "Congratulations on " + years + " year" + (years === 1 ? "" : "s") + " with Ventra Health" : "Thank you for your dedication & contribution");
+  const sub = detail ? detail : kind === "birthday" ? "Wishing you a day full of joy & success" : kind === "anniversary" ? (years ? years + " year" + (years === 1 ? "" : "s") + " of togetherness — wishing you many more" : "Wishing you a lifetime of love & happiness") : (years ? "Congratulations on " + years + " year" + (years === 1 ? "" : "s") + " with Ventra Health" : "Thank you for your dedication & contribution");
   const id = "cb" + Math.random().toString(36).slice(2, 8);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 200" width="600" height="200" style="width:100%;height:auto;border-radius:10px;display:block;">` +
     `<defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs>` +
     `<rect width="600" height="200" fill="url(#${id})"/>${_cbDeco(kind, v % 5, (years || 1) + nm.length + v)}<rect x="60" y="22" width="480" height="140" rx="14" fill="#000" opacity=".16"/>` +
     `<text x="300" y="52" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="17" letter-spacing="3" fill="${tc}" opacity=".92">${_esc(title.toUpperCase())} ${emoji}</text>` +
     `<text x="300" y="104" text-anchor="middle" font-family="Georgia,'Times New Roman',serif" font-weight="700" font-size="${fs}" fill="${tc}">${_esc(nm)}</text>` +
-    `<text x="300" y="134" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="14" fill="${tc}" opacity=".95">${_esc(sub)}</text>` +
+    `<text x="300" y="134" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="${sub.length > 52 ? 12 : 14}" fill="${tc}" opacity=".95">${_esc(sub)}</text>` +
     `<text x="300" y="180" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="12" letter-spacing="1.5" fill="${tc}" opacity=".85">— with warm wishes from WorkFlow Hub —</text></svg>`;
 }
 function celebBannerSave(uid, kind) {
@@ -9198,10 +9226,10 @@ function renderCelebrations() {
     const yrs = o.years ? `${o.years} yr${o.years === 1 ? "" : "s"}` : "";
     const initials = String(p.full_name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");
     html += `<div class="celeb-card2 ${celebTab}">`;
-    html += `<div id="cb-${p.user_id}-${celebTab}" class="celeb-banner">${celebBannerSVG(celebTab, p.full_name, o.years, _v)}<button class="celeb-tool celeb-banner-save" title="Download this wish banner" onclick="celebBannerSave(${p.user_id}, '${celebTab}')">&#11015;</button></div>`;
+    html += `<div id="cb-${p.user_id}-${celebTab}" class="celeb-banner">${celebBannerSVG(celebTab, p.full_name, o.years, _v, o.detail)}<button class="celeb-tool celeb-banner-save" title="Download this wish banner" onclick="celebBannerSave(${p.user_id}, '${celebTab}')">&#11015;</button></div>`;
     html += `<div class="celeb-head"><span class="celeb-avatar ${celebTab}">${_esc(initials)}</span>` +
       `<div><div class="celeb-name">${_esc(p.full_name)}</div>` +
-      (yrs ? `<div class="celeb-sub">${yrs}</div>` : "") + `</div></div>`;
+      (yrs ? `<div class="celeb-sub">${yrs}</div>` : o.detail ? `<div class="celeb-sub">${_esc(o.detail)}</div>` : "") + `</div></div>`;
     const _firstKind = ((p.occasions || [])[0] || {}).kind;
     (p.comments || []).filter(c => (c.kind || _firstKind) === celebTab).forEach(c => {   // each tab shows only its own wishes
       html += `<div class="celeb-comment">`;
