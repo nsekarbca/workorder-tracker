@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WorkFlow Hub</title>
 <script>
-(function(){try{var t=localStorage.getItem("wfh_theme");if(!t&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches)t="dark";if(t==="dark")document.documentElement.setAttribute("data-theme","dark");var l=localStorage.getItem("wfh_look");if(l==="modern")document.documentElement.setAttribute("data-look","modern");}catch(e){}})();
+(function(){try{var t=localStorage.getItem("wfh_theme");if(!t&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches)t="dark";if(t==="dark")document.documentElement.setAttribute("data-theme","dark");var l=localStorage.getItem("wfh_look");if(l&&l!=="classic"){document.documentElement.setAttribute("data-look",l);if(l!=="minimal")document.documentElement.setAttribute("data-nav","side");}}catch(e){}})();
 </script>
 <style>
   html { background:#f4f4f6; }
@@ -520,36 +520,52 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
   #look-menu button.on { border-color:#f26a21; background:#fff4ec; }
   #look-menu .sw { width:30px; height:30px; border-radius:8px; flex:0 0 30px; }
   @media print { #look-toggle, #look-menu { display:none; } }
-  html[data-look="modern"] { --navy: #14213d; --accent: #4f7cff; background: #f4f6fb; }
-  html[data-look="modern"] body { background: #f4f6fb; font-family: "Inter", "Segoe UI", system-ui, Arial, sans-serif; }
-  html[data-look="modern"] header { border-bottom: none; background: rgba(255,255,255,.85); box-shadow: 0 1px 0 #e7ebf3; border-radius: 0 0 16px 16px; }
-  html[data-look="modern"] header .app-title { border-left-color: #4f7cff; }
-  html[data-look="modern"] header .app-title em { color: #4f7cff; }
-  html[data-look="modern"] .fbar { border: none; border-radius: 18px; box-shadow: 0 2px 6px rgba(20,33,61,.04), 0 10px 30px rgba(20,33,61,.07); }
-  html[data-look="modern"] .fbar > h3 { color: #14213d; border-bottom-color: #eef1f7; }
-  html[data-look="modern"] .fbar label { color: #5b6784; }
-  html[data-look="modern"] .action-btn, html[data-look="modern"] #login-screen button { border-radius: 999px; background: #14213d; padding: 9px 18px; }
-  html[data-look="modern"] .fbar .action-btn[onclick*="oad" i], html[data-look="modern"] .fbar .action-btn[onclick*="efresh" i] { background: #4f7cff; }
-  html[data-look="modern"] input[type=text], html[data-look="modern"] input[type=search], html[data-look="modern"] input[type=number], html[data-look="modern"] input[type=date], html[data-look="modern"] input[type=email], html[data-look="modern"] input[type=password], html[data-look="modern"] input:not([type]), html[data-look="modern"] select, html[data-look="modern"] textarea { border-radius: 12px; background: #f7f9fd; border-color: #e1e6f0; }
-  html[data-look="modern"] input:focus, html[data-look="modern"] select:focus, html[data-look="modern"] textarea:focus { background: #fff; border-color: #4f7cff; box-shadow: 0 0 0 4px rgba(79,124,255,.15); }
-  html[data-look="modern"] thead th { background: #eef2fb; color: #14213d; border-color: #e3e8f4; border-top: none; font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: .05em; }
-  html[data-look="modern"] th, html[data-look="modern"] td { border-right: none; border-left: none !important; border-color: #eef1f7; }
-  html[data-look="modern"] tbody tr:hover { background: #f1f5ff !important; }
-  html[data-look="modern"] tr:nth-child(even) { background: #fff; }
-  html[data-look="modern"] header select, html[data-look="modern"] #header-process-select { background: #4f7cff !important; color: #fff !important; border: none !important; border-radius: 999px !important; }
-  html[data-look="modern"] #app-footer { color: #8a94ab; }
-  html[data-look="modern"] #look-toggle, html[data-look="modern"] #theme-toggle { box-shadow: 0 4px 14px rgba(20,33,61,.18); border-color: #e1e6f0; }
+  html[data-look="modern"]  { --m-accent:#4f7cff; --m-dark:#14213d; --m-dark2:#1c2f5a; --m-bg:#f4f6fb; --m-ring:rgba(79,124,255,.15); }
+  html[data-look="emerald"] { --m-accent:#12a37f; --m-dark:#0d3b34; --m-dark2:#14584c; --m-bg:#f2f8f6; --m-ring:rgba(18,163,127,.16); }
+  html[data-look="violet"]  { --m-accent:#7c5cf0; --m-dark:#241a4d; --m-dark2:#38287a; --m-bg:#f6f4fc; --m-ring:rgba(124,92,240,.16); }
+  html[data-look="sunset"]  { --m-accent:#f26a21; --m-dark:#2b1a14; --m-dark2:#4a2a1c; --m-bg:#fbf6f2; --m-ring:rgba(242,106,33,.18); }
+  html[data-look="minimal"] { --m-accent:#111827; --m-dark:#111827; --m-dark2:#111827; --m-bg:#ffffff; --m-ring:rgba(17,24,39,.12); }
+  html[data-look] { --navy: var(--m-dark); --accent: var(--m-accent); background: var(--m-bg); }
+  html[data-look] body { background: var(--m-bg); font-family: "Inter", "Segoe UI", system-ui, Arial, sans-serif; }
+  html[data-look] header { border-bottom: none; background: rgba(255,255,255,.85); box-shadow: 0 1px 0 #e7ebf3; border-radius: 0 0 16px 16px; }
+  html[data-look] header .app-title { border-left-color: var(--m-accent); }
+  html[data-look] header .app-title em { color: var(--m-accent); }
+  html[data-look] .fbar { border: none; border-radius: 18px; box-shadow: 0 2px 6px rgba(11,20,40,.04), 0 10px 30px rgba(11,20,40,.07); }
+  html[data-look] .fbar > h3 { color: var(--m-dark); border-bottom-color: #eef1f7; }
+  html[data-look] .fbar label { color: #5b6784; }
+  html[data-look] .action-btn, html[data-look] #login-screen button { border-radius: 999px; background: var(--m-dark); padding: 9px 18px; }
+  html[data-look] .fbar .action-btn[onclick*="oad" i], html[data-look] .fbar .action-btn[onclick*="efresh" i] { background: var(--m-accent); }
+  html[data-look] input[type=text], html[data-look] input[type=search], html[data-look] input[type=number], html[data-look] input[type=date], html[data-look] input[type=email], html[data-look] input[type=password], html[data-look] input:not([type]), html[data-look] select, html[data-look] textarea { border-radius: 12px; background: #f7f9fd; border-color: #e1e6f0; }
+  html[data-look] input:focus, html[data-look] select:focus, html[data-look] textarea:focus { background: #fff; border-color: var(--m-accent); box-shadow: 0 0 0 4px var(--m-ring); }
+  html[data-look] thead th { background: #eef2fb; color: var(--m-dark); border-color: #e3e8f4; border-top: none; font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: .05em; }
+  html[data-look] th, html[data-look] td { border-right: none; border-left: none !important; border-color: #eef1f7; }
+  html[data-look] tbody tr:hover { background: #f1f5ff !important; }
+  html[data-look] tr:nth-child(even) { background: #fff; }
+  html[data-look] header select, html[data-look] #header-process-select { background: var(--m-accent) !important; color: #fff !important; border: none !important; border-radius: 999px !important; }
+  html[data-look] #app-footer { color: #8a94ab; }
+  html[data-look] #look-toggle, html[data-look] #theme-toggle { box-shadow: 0 4px 14px rgba(11,20,40,.18); border-color: #e1e6f0; }
   @media (min-width: 821px) {
     /* left sidebar navigation */
-    html[data-look="modern"] #app { padding-left: 262px !important; }
-    html[data-look="modern"] .menu-btn { display: none; }
-    html[data-look="modern"] #nav-menu { display: block !important; position: fixed; left: 0; top: 0; bottom: 0; width: 238px; min-width: 0; max-height: none; overflow-y: auto; border: none; border-radius: 0 22px 22px 0; background: linear-gradient(180deg, #14213d 0%, #1c2f5a 100%); box-shadow: 6px 0 30px rgba(20,33,61,.22); padding: 78px 10px 20px; z-index: 60; animation: none; }
-    html[data-look="modern"] #nav-menu::before { content: "WorkFlow Hub"; position: absolute; left: 22px; top: 24px; font-size: 19px; font-weight: 800; color: #fff; letter-spacing: .3px; }
-    html[data-look="modern"] .nav-menu-item { color: #cfd8ee; border-radius: 12px; border-left: none; margin: 2px 0; padding: 10px 14px; font-size: 13.5px; }
-    html[data-look="modern"] .nav-menu-item:hover { background: rgba(255,255,255,.10); color: #fff; padding-left: 18px; }
-    html[data-look="modern"] .nav-sub-item { background: transparent !important; padding-left: 34px !important; color: #aebbe0; }
-    html[data-look="modern"] #sticky-top { margin-left: 0; }
+    html[data-nav="side"] #app { padding-left: 262px !important; }
+    html[data-nav="side"] .menu-btn { display: none; }
+    html[data-nav="side"] #nav-menu { display: block !important; position: fixed; left: 0; top: 0; bottom: 0; width: 238px; min-width: 0; max-height: none; overflow-y: auto; border: none; border-radius: 0 22px 22px 0; background: linear-gradient(180deg, var(--m-dark) 0%, var(--m-dark2) 100%); box-shadow: 6px 0 30px rgba(11,20,40,.22); padding: 78px 10px 20px; z-index: 60; animation: none; }
+    html[data-nav="side"] #nav-menu::before { content: "WorkFlow Hub"; position: absolute; left: 22px; top: 24px; font-size: 19px; font-weight: 800; color: #fff; letter-spacing: .3px; }
+    html[data-nav="side"] .nav-menu-item { color: #cfd8ee; border-radius: 12px; border-left: none; margin: 2px 0; padding: 10px 14px; font-size: 13.5px; }
+    html[data-nav="side"] .nav-menu-item:hover { background: rgba(255,255,255,.10); color: #fff; padding-left: 18px; }
+    html[data-nav="side"] .nav-sub-item { background: transparent !important; padding-left: 34px !important; color: #aebbe0; }
+    html[data-nav="side"] #sticky-top { margin-left: 0; }
   }
+  /* Minimal: flat, white, thin lines, top menu */
+  html[data-look="minimal"] header { box-shadow: none; border-bottom: 1px solid #e5e7eb; border-radius: 0; background: #fff; }
+  html[data-look="minimal"] .fbar { border: 1px solid #e5e7eb; border-radius: 6px; box-shadow: none; }
+  html[data-look="minimal"] .action-btn, html[data-look="minimal"] #login-screen button { border-radius: 6px; box-shadow: none; background: #111827; }
+  html[data-look="minimal"] .fbar .action-btn[onclick*="oad" i], html[data-look="minimal"] .fbar .action-btn[onclick*="efresh" i] { background: #111827; }
+  html[data-look="minimal"] input, html[data-look="minimal"] select, html[data-look="minimal"] textarea { border-radius: 6px !important; background: #fff !important; border-color: #d1d5db !important; }
+  html[data-look="minimal"] header select, html[data-look="minimal"] #header-process-select { background: #111827 !important; }
+  html[data-look="minimal"] thead th { background: #f9fafb; color: #111827; border-bottom: 2px solid #111827; }
+  html[data-look="minimal"] .nav-menu { border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+  html[data-look="minimal"] .nav-menu-item:hover { background: #f3f4f6; border-left-color: #111827; }
+  html[data-look="minimal"] header .app-title em, html[data-look="minimal"] .wc-title .wc-wf em { color: #111827; }
   /* Text version of the Ventra Health logo (used only when logo.png can't load): VENTRA with a small orange "Health" under it */
   .vh-mark, header .brand .wordmark.vh-mark { display: inline-block; position: relative; font-family: "Montserrat", "Segoe UI", Arial, sans-serif; font-weight: 700; font-size: 24px; letter-spacing: .22em; line-height: 1; color: #1a3a8a; padding-bottom: 13px; margin-right: -.22em; }
   .vh-mark span, header .brand .wordmark.vh-mark span { position: absolute; right: .22em; bottom: 0; font-size: 10px; font-weight: 600; letter-spacing: .2em; color: #f26a21; }
@@ -10602,18 +10618,24 @@ async function saveRow(orderId, btn) {
 </div>
 <button id="look-toggle" onclick="toggleLookMenu(event)" title="Change look" aria-label="Change look">&#127912;</button>
 <div id="look-menu">
-  <h4>Look &amp; feel</h4>
+  <h4>Look &amp; feel</h4><div style="max-height:62vh;overflow:auto;">
   <button data-look="classic" onclick="setLook('classic')"><span class="sw" style="background:linear-gradient(135deg,#0b2545,#f26a21)"></span><span>Classic<small>Navy &amp; orange, top menu</small></span></button>
-  <button data-look="modern" onclick="setLook('modern')"><span class="sw" style="background:linear-gradient(135deg,#14213d,#4f7cff)"></span><span>Modern app<small>Sidebar, soft cards, rounded</small></span></button>
-  <div style="font-size:11px;color:#7b869b;margin:2px 6px 0;">Use the moon button for dark mode. On phones the top menu is always used.</div>
+  <button data-look="modern" onclick="setLook('modern')"><span class="sw" style="background:linear-gradient(135deg,#14213d,#4f7cff)"></span><span>Modern blue<small>Sidebar, soft cards</small></span></button>
+  <button data-look="emerald" onclick="setLook('emerald')"><span class="sw" style="background:linear-gradient(135deg,#0d3b34,#12a37f)"></span><span>Emerald<small>Sidebar, green accent</small></span></button>
+  <button data-look="violet" onclick="setLook('violet')"><span class="sw" style="background:linear-gradient(135deg,#241a4d,#7c5cf0)"></span><span>Violet<small>Sidebar, purple accent</small></span></button>
+  <button data-look="sunset" onclick="setLook('sunset')"><span class="sw" style="background:linear-gradient(135deg,#2b1a14,#f26a21)"></span><span>Sunset<small>Sidebar, warm orange</small></span></button>
+  <button data-look="minimal" onclick="setLook('minimal')"><span class="sw" style="background:linear-gradient(135deg,#ffffff,#111827)"></span><span>Minimal<small>Flat white, top menu</small></span></button>
+  </div><div style="font-size:11px;color:#7b869b;margin:6px 6px 0;">Use the moon button for dark mode. On phones the top menu is always used.</div>
 </div>
 <button id="theme-toggle" onclick="toggleTheme()" title="Switch light / dark mode" aria-label="Switch light or dark mode"></button>
 <script>
 function _themeIcon(){var b=document.getElementById("theme-toggle");if(b)b.textContent=document.documentElement.getAttribute("data-theme")==="dark"?"\u2600":"\u263E";}
 function toggleTheme(){var d=document.documentElement,dark=d.getAttribute("data-theme")==="dark";if(dark)d.removeAttribute("data-theme");else d.setAttribute("data-theme","dark");try{localStorage.setItem("wfh_theme",dark?"light":"dark");}catch(e){}_themeIcon();}
 _themeIcon();
-function setLook(l){var d=document.documentElement;if(l==="modern")d.setAttribute("data-look","modern");else d.removeAttribute("data-look");try{localStorage.setItem("wfh_look",l);}catch(e){}_lookMark();var m=document.getElementById("look-menu");if(m)m.style.display="none";if(typeof fitWelcome==="function")setTimeout(fitWelcome,50);}
-function _lookMark(){var cur=document.documentElement.getAttribute("data-look")==="modern"?"modern":"classic";document.querySelectorAll("#look-menu button").forEach(function(b){b.classList.toggle("on",b.getAttribute("data-look")===cur);});}
+var _LOOKS={classic:0,modern:1,emerald:1,violet:1,sunset:1,minimal:0};
+function _applyLook(l){var d=document.documentElement;if(!_LOOKS.hasOwnProperty(l))l="classic";if(l==="classic"){d.removeAttribute("data-look");d.removeAttribute("data-nav");}else{d.setAttribute("data-look",l);if(_LOOKS[l])d.setAttribute("data-nav","side");else d.removeAttribute("data-nav");}return l;}
+function setLook(l){l=_applyLook(l);try{localStorage.setItem("wfh_look",l);}catch(e){}_lookMark();var m=document.getElementById("look-menu");if(m)m.style.display="none";if(typeof fitWelcome==="function")setTimeout(fitWelcome,50);}
+function _lookMark(){var cur=document.documentElement.getAttribute("data-look")||"classic";document.querySelectorAll("#look-menu button").forEach(function(b){b.classList.toggle("on",b.getAttribute("data-look")===cur);});}
 function toggleLookMenu(e){if(e)e.stopPropagation();var m=document.getElementById("look-menu");m.style.display=m.style.display==="block"?"none":"block";_lookMark();}
 document.addEventListener("click",function(e){var m=document.getElementById("look-menu");if(m&&m.style.display==="block"&&!m.contains(e.target))m.style.display="none";});
 _lookMark();
