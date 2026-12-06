@@ -9202,7 +9202,8 @@ function renderCelebrations() {
     html += `<div class="celeb-head"><span class="celeb-avatar ${celebTab}">${_esc(initials)}</span>` +
       `<div><div class="celeb-name">${_esc(p.full_name)}</div>` +
       (yrs ? `<div class="celeb-sub">${yrs}</div>` : "") + `</div></div>`;
-    (p.comments || []).forEach(c => {
+    const _firstKind = ((p.occasions || [])[0] || {}).kind;
+    (p.comments || []).filter(c => (c.kind || _firstKind) === celebTab).forEach(c => {   // each tab shows only its own wishes
       html += `<div class="celeb-comment">`;
       html += `<div><b>${_esc(c.posted_by_name)}:</b> ${_esc(c.message)}</div>`;
       if (c.has_image) html += `<img class="celeb-img" data-cid="${c.id}" alt="Picture shared by ${_esc(c.posted_by_name)}" title="Click to open">`;
@@ -9353,7 +9354,7 @@ async function postCelebrationComment(userId) {
   const res = await authFetch(`/celebrations/${userId}/comments`, {
     method: "POST",
     headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({message, image})
+    body: JSON.stringify({message, image, kind: celebTab})
   });
   if (!res.ok) {
     let msg = "";
