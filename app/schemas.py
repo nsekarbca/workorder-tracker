@@ -11,6 +11,7 @@ class UserLogin(BaseModel):
 class CelebrationCommentOut(BaseModel):
     id: int
     target_user_id: int
+    kind: Optional[str] = None
     message: str
     posted_by_name: str
     created_at: datetime
@@ -24,6 +25,7 @@ class CelebrationCommentOut(BaseModel):
 
 class CelebrationCommentCreate(BaseModel):
     message: str = ""
+    kind: Optional[str] = None       # which celebration tab the comment is posted under
     image: Optional[str] = None      # data URL (data:image/gif;base64,...) — picture, GIF or poster
 
 

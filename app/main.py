@@ -86,6 +86,7 @@ _ADDED_COLUMNS = [
     ("users", "shift", "VARCHAR"),
     ("process_updates", "ack_required", "BOOLEAN DEFAULT FALSE"),
     ("session_logs", "auto_closed", "BOOLEAN"),
+    ("celebration_comments", "kind", "VARCHAR"),
 ]
 
 
@@ -6432,7 +6433,7 @@ def todays_celebrations(
                 if r.posted_by_id == current_user.id:
                     my_reactions.append(r.reaction)
             enriched.append({
-                "id": c.id, "target_user_id": c.target_user_id, "message": c.message,
+                "id": c.id, "target_user_id": c.target_user_id, "kind": c.kind, "message": c.message,
                 "posted_by_name": c.posted_by_name, "created_at": c.created_at,
                 "has_image": bool(c.image_b64),
                 "reaction_counts": counts, "my_reactions": my_reactions,
@@ -6471,18 +6472,21 @@ def add_celebration_comment(
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     today_ist = datetime.now(IST).date()
+    kind = payload.kind if payload.kind in ("birthday", "anniversary", "work_anniversary") else None
     # The same person can't post the same comment twice on the same celebration (case/space-insensitive).
     norm = " ".join(message.split()).lower()
     for prev in db.query(models.CelebrationComment.message, models.CelebrationComment.image_b64).filter(
         models.CelebrationComment.target_user_id == target_user_id,
         models.CelebrationComment.posted_by_id == current_user.id,
         models.CelebrationComment.occasion_date == today_ist,
+        models.CelebrationComment.kind == kind,
     ).all():
         if " ".join((prev.message or "").split()).lower() == norm and (prev.image_b64 or None) == image_b64:
             raise HTTPException(status_code=409, detail="You have already posted this comment. Please write something different.")
     comment = models.CelebrationComment(
         target_user_id=target_user_id,
         occasion_date=today_ist,
+        kind=kind,
         message=message,
         image_b64=image_b64, image_type=image_type,
         posted_by_id=current_user.id,
@@ -6492,7 +6496,7 @@ def add_celebration_comment(
     db.commit()
     db.refresh(comment)
     return {
-        "id": comment.id, "target_user_id": comment.target_user_id, "message": comment.message,
+        "id": comment.id, "target_user_id": comment.target_user_id, "kind": comment.kind, "message": comment.message,
         "posted_by_name": comment.posted_by_name, "created_at": comment.created_at,
         "has_image": bool(image_b64),
         "reaction_counts": {t: 0 for t in REACTION_TYPES}, "my_reactions": [],

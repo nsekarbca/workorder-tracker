@@ -54,6 +54,7 @@ class CelebrationComment(Base):
     id = Column(Integer, primary_key=True, index=True)
     target_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     occasion_date = Column(Date, nullable=True)
+    kind = Column(String, nullable=True)   # birthday / anniversary / work_anniversary: which tab the comment belongs to
     message = Column(String, nullable=False)
     # Optional picture / GIF / generated poster, stored inline as base64 (like Process Update attachments).
     image_b64 = Column(Text, nullable=True)
