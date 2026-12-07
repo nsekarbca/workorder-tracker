@@ -9246,77 +9246,148 @@ const CB_BIG = {
   topper: {head: "TOPPER OF THE MONTH", title: "TOPPERS OF THE MONTH", label: "", medals: false},
 };
 const CB_TOP_PAL = [["#0a1f5c", "#1f4fb5"]];   // same royal blue + gold look for every topper, as in the reference poster
-function celebTopperPoster(e, monthWord, v) {
-  const W = 1152, H = 738, id = "tq" + Math.random().toString(36).slice(2, 7), E = _esc, [n1, n2] = CB_TOP_PAL[0], rnd = _cbRand((e.name || "").length * 13 + (v || 0) * 7 + 3);
-  const nm = String(e.name || ""), vs = e.value.toFixed(2) + "%", dept = String(e.label || "").toUpperCase();
-  const ini = nm.split(/\s+/).filter(Boolean).slice(0, 2).map(t => t[0].toUpperCase()).join("");
-  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="width:100%;height:auto;border-radius:12px;display:block;" font-family="'Segoe UI',Arial,sans-serif">`;
-  s += `<defs><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3a6"/><stop offset=".5" stop-color="#f2b705"/><stop offset="1" stop-color="#9a6400"/></linearGradient>
-    <linearGradient id="${id}n" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${n2}"/><stop offset="1" stop-color="${n1}"/></linearGradient>
-    <linearGradient id="${id}o" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8812f"/><stop offset="1" stop-color="#a8431a"/></linearGradient>
-    <radialGradient id="${id}bg" cx=".6" cy=".5" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".6" stop-color="#fff6df"/><stop offset="1" stop-color="#f3dca0"/></radialGradient>
-    <radialGradient id="${id}gl"><stop offset="0" stop-color="#fff6c2"/><stop offset="1" stop-color="#fff6c2" stop-opacity="0"/></radialGradient></defs>`;
-  s += `<rect width="${W}" height="${H}" fill="url(#${id}bg)"/>`;
-  for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8; s += `<polygon points="640,330 ${640 + Math.cos(a) * 900},${330 + Math.sin(a) * 900} ${640 + Math.cos(a + .09) * 900},${330 + Math.sin(a + .09) * 900}" fill="#e9c35a" opacity=".12"/>`; }
-  // navy corners + gold swirls
-  s += `<path d="M0 ${H} V560 Q120 610 300 675 L360 ${H}Z" fill="url(#${id}n)"/><path d="M${W} ${H} V560 Q${W - 120} 610 ${W - 300} 675 L${W - 360} ${H}Z" fill="url(#${id}n)"/>`;
-  s += `<path d="M0 560 Q120 610 300 675" fill="none" stroke="url(#${id}g)" stroke-width="5"/><path d="M${W} 560 Q${W - 120} 610 ${W - 300} 675" fill="none" stroke="url(#${id}g)" stroke-width="5"/>`;
-  const free = (x, y) => !(x > 400 && x < 1130 && y > 225 && y < 575) && !(y < 215 && x > 190 && x < 960) && !(x < 430 && y > 235 && y < 545) && !(y > 665 && x > 300 && x < 850) && !(y > 558 && y < 648 && x > 60 && x < 1100);
-  for (let i = 0; i < 40; i++) { const x = rnd() * W, y = rnd() * H; if (!free(x, y) || i > 14) continue; s += `<path d="M${x.toFixed(0)} ${y.toFixed(0)} q14 -22 28 0 t28 0" fill="none" stroke="#d99a1a" stroke-width="${(3 + rnd() * 4).toFixed(1)}" stroke-linecap="round" opacity=".55" transform="rotate(${(rnd() * 360).toFixed(0)} ${x.toFixed(0)} ${y.toFixed(0)})"/>`; }
-  const star = (cx, cy, R) => { let p = ""; for (let i = 0; i < 10; i++) { const a = Math.PI / 5 * i - Math.PI / 2, r = i % 2 ? R * .45 : R; p += (cx + r * Math.cos(a)).toFixed(1) + "," + (cy + r * Math.sin(a)).toFixed(1) + " "; } return `<polygon points="${p}" fill="url(#${id}g)" stroke="#9a6400" stroke-width=".8"/>`; };
-  for (let i = 0; i < 60; i++) { const x = rnd() * W, y = rnd() * (H - 60), r = 7 + rnd() * 13; if (free(x, y) && x > 30 && y > 30) s += star(x, y, r); }
-  // title ribbon
-  s += `<polygon points="120,120 250,95 250,205 150,215 190,165" fill="${n1}"/><polygon points="${W - 120},120 ${W - 250},95 ${W - 250},205 ${W - 150},215 ${W - 190},165" fill="${n1}"/>`;
-  s += `<path d="M215 70 Q576 20 937 70 V190 Q576 148 215 190Z" fill="url(#${id}n)" stroke="url(#${id}g)" stroke-width="5"/>`;
-  s += `<text x="576" y="150" text-anchor="middle" font-family="Impact,'Arial Black',sans-serif" font-size="66" letter-spacing="2" fill="url(#${id}g)" stroke="#4a2f00" stroke-width="2.5" paint-order="stroke">CONGRATULATIONS!</text>`;
-  // Ventra wordmark
-  s += `<text x="${W - 40}" y="52" text-anchor="end" font-size="30" font-weight="800" letter-spacing="7" fill="#1f4e9c">VENTRA</text><text x="${W - 42}" y="72" text-anchor="end" font-size="14" font-weight="800" letter-spacing="2" fill="#e8812f">Health</text>`;
-  // trophy
-  const cx = 215;
-  s += `<circle cx="${cx}" cy="370" r="190" fill="url(#${id}gl)"/>`;
-  [-1, 1].forEach(d => { for (let i = 0; i < 8; i++) s += `<ellipse cx="${cx + d * (128 - i * 4)}" cy="${470 - i * 28}" rx="10" ry="22" fill="url(#${id}g)" stroke="#9a6400" stroke-width=".8" transform="rotate(${d * (32 - i * 7)} ${cx + d * (128 - i * 4)} ${470 - i * 28})"/>`; });
-  s += `<path d="M${cx - 82} 300 Q${cx - 150} 306 ${cx - 136} 372 Q${cx - 118} 418 ${cx - 70} 408" fill="none" stroke="url(#${id}g)" stroke-width="13"/><path d="M${cx + 82} 300 Q${cx + 150} 306 ${cx + 136} 372 Q${cx + 118} 418 ${cx + 70} 408" fill="none" stroke="url(#${id}g)" stroke-width="13"/>`;
-  s += `<path d="M${cx - 88} 296 H${cx + 88} C${cx + 88} 388 ${cx + 52} 430 ${cx} 440 C${cx - 52} 430 ${cx - 88} 388 ${cx - 88} 296Z" fill="url(#${id}g)" stroke="#8a5a00" stroke-width="2.5"/>`;
-  s += `<circle cx="${cx}" cy="350" r="46" fill="none" stroke="#8a5a00" stroke-width="2.5" opacity=".7"/>${[-1, 1].map(d => Array.from({length: 8}, (_, i) => { const a = (-60 + i * 17) * Math.PI / 180, x = cx + d * Math.cos(a) * 52, y = 352 + Math.sin(a) * 52 + 14; return `<ellipse cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" rx="4.5" ry="10" fill="#8a5a00" opacity=".75" transform="rotate(${(d * (a * 180 / Math.PI) * -1 + 0).toFixed(0)} ${x.toFixed(1)} ${y.toFixed(1)})"/>`; }).join("")).join("")}<text x="${cx}" y="378" text-anchor="middle" font-family="Georgia,serif" font-size="80" font-weight="900" fill="#7a4a00">1</text>`;
-  s += `<path d="M${cx - 38} 284 L${cx - 28} 252 L${cx - 12} 272 L${cx} 244 L${cx + 12} 272 L${cx + 28} 252 L${cx + 38} 284Z" fill="url(#${id}g)" stroke="#8a5a00" stroke-width="1.5"/>`;
-  s += `<rect x="${cx - 12}" y="438" width="24" height="40" fill="url(#${id}g)"/><rect x="${cx - 52}" y="474" width="104" height="16" rx="5" fill="url(#${id}g)"/><rect x="${cx - 84}" y="488" width="168" height="26" rx="6" fill="#1a1a1a" stroke="url(#${id}g)" stroke-width="2"/><rect x="${cx - 112}" y="512" width="224" height="22" rx="6" fill="#111" stroke="url(#${id}g)" stroke-width="2"/>`;
-  // right side text + photo
-  const rx = 668;
-  s += `<text x="${rx}" y="268" text-anchor="middle" font-family="Georgia,'Times New Roman',serif" font-size="44" font-weight="900" fill="#14295f">MONTHLY TOP PERFORMER</text>`;
-  s += `<path d="M${rx - 270} 296 H${rx - 150} M${rx + 150} 296 H${rx + 270}" stroke="#c9961a" stroke-width="2"/><text x="${rx}" y="304" text-anchor="middle" font-size="20" letter-spacing="9" font-weight="700" fill="#14295f">${E(monthWord.toUpperCase())}</text>`;
-  // photo inside the banner
-  const pcx = 470, pcy = 420, pr = 66;
-  for (let k = -1; k <= 1; k += 2) for (let i = 0; i < 7; i++) { const a = (-75 + i * 24) * Math.PI / 180, x = pcx + k * Math.cos(a) * (pr + 22), y = pcy + Math.sin(a) * (pr + 22) + 6; s += `<ellipse cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" rx="5.5" ry="12" fill="url(#${id}g)" transform="rotate(${(k * (a * 180 / Math.PI) * -1 + 0).toFixed(0)} ${x.toFixed(1)} ${y.toFixed(1)})" opacity=".92"/>`; }
-  s += `<circle cx="${pcx}" cy="${pcy}" r="${pr + 9}" fill="url(#${id}g)"/><circle cx="${pcx}" cy="${pcy}" r="${pr + 4}" fill="#fff"/>`;
-  if (e.photo) s += `<clipPath id="${id}c"><circle cx="${pcx}" cy="${pcy}" r="${pr}"/></clipPath><image href="${e.photo}" x="${pcx - pr}" y="${pcy - pr}" width="${pr * 2}" height="${pr * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id}c)"/>`;
-  else s += `<circle cx="${pcx}" cy="${pcy}" r="${pr}" fill="url(#${id}n)"/><text x="${pcx}" y="${pcy + 22}" text-anchor="middle" font-size="62" font-weight="800" fill="#fff">${E(ini)}</text>`;
-  const nx = 560, nf = nm.length > 26 ? 30 : nm.length > 20 ? 36 : 44;
-  s += `<text x="${nx}" y="402" font-family="Georgia,'Times New Roman',serif" font-size="${nf}" font-weight="900" fill="#14295f">${E(nm)}</text>`;
-  if (dept) s += `<rect x="${nx}" y="414" width="${Math.min(380, 28 + dept.length * 10)}" height="28" rx="14" fill="url(#${id}n)" stroke="url(#${id}g)" stroke-width="2"/><text x="${nx + 14}" y="434" font-size="14" font-weight="800" letter-spacing="1" fill="#fff">${E(dept)}</text>`;
-  s += `<text x="${nx}" y="528" font-family="Georgia,'Times New Roman',serif" font-size="${vs.length > 7 ? 92 : 104}" font-weight="900" fill="url(#${id}o)" stroke="#6b2a0a" stroke-width="1.5" paint-order="stroke">${vs}</text>`;
-  s += `<path d="M${nx} 552 H${nx + 90} M${nx + 400} 552 H${nx + 500}" stroke="#c9961a" stroke-width="2"/><text x="${nx + 245}" y="558" text-anchor="middle" font-size="19" letter-spacing="9" font-weight="800" fill="#14295f">PRODUCTIVITY</text>`;
-  // criteria strip: every box the Topper of the Month must tick, all satisfied for this person
-  const crit = [
-    ["\u2713", `Production ${vs}`],
-    ["\u2713", "Quality 100%"],
-    ["\u2713", "Attendance 100%"],
-    ["\u2713", "On-time login & logout"],
-    ["\u2713", "Breaks within limit"],
-  ];
-  const cw = 196, ch = 56, gap = 14, totC = crit.length * cw + (crit.length - 1) * gap, cx0 = (W - totC) / 2, cy0 = 592;
-  s += `<rect x="${cx0 - 20}" y="${cy0 - 14}" width="${totC + 40}" height="${ch + 28}" rx="16" fill="#fff" fill-opacity=".55" stroke="#c9961a" stroke-width="1.2"/>`;
-  crit.forEach((c, i) => {
-    const x = cx0 + i * (cw + gap), yc = cy0 + ch / 2;
-    s += `<rect x="${x}" y="${cy0}" width="${cw}" height="${ch}" rx="12" fill="url(#${id}n)" stroke="url(#${id}g)" stroke-width="1.8"/>`;
-    s += `<circle cx="${x + 24}" cy="${yc}" r="14" fill="url(#${id}g)"/><text x="${x + 24}" y="${yc + 5}" text-anchor="middle" font-size="15" font-weight="900" fill="#14295f">${c[0]}</text>`;
-    s += `<text x="${x + 46}" y="${yc + 5}" font-size="12" font-weight="700" fill="#fff">${E(c[1])}</text>`;
+const CB_TOPPER_BG = "topper-bg.png";
+let _cbTopperBgImg = null;
+let _tpCanvases = {};
+
+function _cbLoadTopperBg() {
+  if (_cbTopperBgImg) return Promise.resolve(_cbTopperBgImg);
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => { _cbTopperBgImg = im; res(im); };
+    im.onerror = rej;
+    im.src = CB_TOPPER_BG;
   });
-  // bottom ribbon
-  s += `<polygon points="250,676 330,670 330,716 270,724 292,696" fill="${n1}"/><polygon points="${W - 250},676 ${W - 330},670 ${W - 330},716 ${W - 270},724 ${W - 292},696" fill="${n1}"/>`;
-  s += `<path d="M310 670 Q576 686 842 670 V720 Q576 736 310 720Z" fill="url(#${id}n)" stroke="url(#${id}g)" stroke-width="3"/>`;
-  s += `<text x="576" y="702" text-anchor="middle" font-family="Georgia,serif" font-style="italic" font-size="21" fill="#fff">Keep up the fantastic work and continue achieving new milestones!</text></svg>`;
-  return s;
 }
+
+function _cbLoadPhoto(src) {
+  return new Promise(res => {
+    if (!src) { res(null); return; }
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = () => res(null);
+    im.src = src;
+  });
+}
+
+// Draws the real "Golden Trophy" banner artwork onto a canvas, with the
+// topper's name, department, photo, % and criteria checklist overlaid on
+// top of it — so the finished picture uses the actual provided artwork.
+async function celebTopperDraw(canvas, d) {
+  const W = 1448, H = 1086;
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  let bg;
+  try { bg = await _cbLoadTopperBg(); } catch (e) { return; }
+  ctx.drawImage(bg, 0, 0, W, H);
+  const photo = await _cbLoadPhoto(d.photo);
+
+  const nm = String(d.name || ""), dept = String(d.label || "").toUpperCase(), vs = (d.value || 0).toFixed(2) + "%";
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+
+  // Title, inside the top ribbon
+  ctx.font = "900 72px Impact, 'Arial Black', sans-serif";
+  ctx.fillStyle = "#ffe9a0"; ctx.strokeStyle = "#0b1f4d"; ctx.lineWidth = 4; ctx.lineJoin = "round";
+  ctx.strokeText("CONGRATULATIONS!", 724, 150);
+  ctx.fillText("CONGRATULATIONS!", 724, 150);
+
+  // Heading + month, in the open gold area to the right of the trophy
+  ctx.font = "900 46px Georgia, 'Times New Roman', serif";
+  ctx.fillStyle = "#14295f"; ctx.lineWidth = 0;
+  ctx.fillText("MONTHLY TOP PERFORMER", 1040, 335);
+  ctx.font = "700 24px 'Segoe UI', Arial, sans-serif";
+  ctx.fillStyle = "#8a5a00";
+  ctx.fillText((d.month || "Last Month").toUpperCase(), 1040, 372);
+
+  // Photo, in a gold ring
+  const pcx = 870, pcy = 480, pr = 95;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(pcx, pcy, pr + 10, 0, Math.PI * 2); ctx.fillStyle = "#f2b705"; ctx.fill();
+  ctx.beginPath(); ctx.arc(pcx, pcy, pr + 4, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill();
+  if (photo) {
+    ctx.beginPath(); ctx.arc(pcx, pcy, pr, 0, Math.PI * 2); ctx.closePath(); ctx.clip();
+    const s = Math.max((pr * 2) / photo.width, (pr * 2) / photo.height);
+    ctx.drawImage(photo, pcx - (photo.width * s) / 2, pcy - (photo.height * s) / 2, photo.width * s, photo.height * s);
+  } else {
+    ctx.beginPath(); ctx.arc(pcx, pcy, pr, 0, Math.PI * 2); ctx.fillStyle = "#14295f"; ctx.fill();
+    const ini = nm.split(/\s+/).filter(Boolean).slice(0, 2).map(t => t[0].toUpperCase()).join("");
+    ctx.fillStyle = "#fff"; ctx.font = "800 84px 'Segoe UI', Arial, sans-serif"; ctx.fillText(ini, pcx, pcy + 30);
+  }
+  ctx.restore();
+
+  // Name, department, value — to the right of the photo
+  const tx = 1000;
+  ctx.textAlign = "left";
+  ctx.font = `900 ${nm.length > 24 ? 30 : nm.length > 18 ? 36 : 46}px Georgia, 'Times New Roman', serif`;
+  ctx.fillStyle = "#14295f";
+  ctx.fillText(nm, tx, 440);
+  if (dept) {
+    ctx.font = "800 18px 'Segoe UI', Arial, sans-serif";
+    const dw = Math.min(400, 30 + ctx.measureText(dept).width);
+    ctx.fillStyle = "#14295f"; _cbRoundRect(ctx, tx, 458, dw, 34, 17); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.fillText(dept, tx + 15, 481);
+  }
+  ctx.textAlign = "center";
+  ctx.font = `900 ${vs.length > 7 ? 86 : 98}px Georgia, 'Times New Roman', serif`;
+  ctx.fillStyle = "#e8812f"; ctx.strokeStyle = "#6b2a0a"; ctx.lineWidth = 2;
+  ctx.strokeText(vs, 1150, 600);
+  ctx.fillText(vs, 1150, 600);
+  ctx.font = "800 20px 'Segoe UI', Arial, sans-serif"; ctx.fillStyle = "#14295f";
+  ctx.fillText("PRODUCTIVITY", 1150, 630);
+
+  // Criteria checklist, a Topper of the Month always meets every one of these.
+  // Kept to the open area right of the trophy (two rows) so it never covers
+  // the trophy's base or the bottom ribbon.
+  const critRow1 = ["Production " + vs, "Quality 100%", "Attendance 100%"];
+  const critRow2 = ["On-time login & logout", "Breaks within limit"];
+  const areaX0 = 650, areaX1 = 1430, cw = 248, ch = 58, gap = 14;
+  const drawCritRow = (items, cy0) => {
+    const totC = items.length * cw + (items.length - 1) * gap, cx0 = areaX0 + ((areaX1 - areaX0) - totC) / 2;
+    items.forEach((label, i) => {
+      const x = cx0 + i * (cw + gap), yc = cy0 + ch / 2;
+      ctx.fillStyle = "#14295f"; _cbRoundRect(ctx, x, cy0, cw, ch, 13); ctx.fill();
+      ctx.beginPath(); ctx.arc(x + 26, yc, 15, 0, Math.PI * 2); ctx.fillStyle = "#f2b705"; ctx.fill();
+      ctx.fillStyle = "#14295f"; ctx.font = "900 16px Arial, sans-serif"; ctx.textAlign = "center"; ctx.fillText("✓", x + 26, yc + 5);
+      ctx.fillStyle = "#fff"; ctx.font = "700 13.5px 'Segoe UI', Arial, sans-serif"; ctx.textAlign = "left"; ctx.fillText(label, x + 50, yc + 5);
+    });
+  };
+  drawCritRow(critRow1, 665);
+  drawCritRow(critRow2, 737);
+
+  // Motto, inside the bottom ribbon
+  ctx.textAlign = "center";
+  ctx.font = "italic 700 26px Georgia, 'Times New Roman', serif";
+  ctx.fillStyle = "#fff"; ctx.strokeStyle = "#0b1f4d"; ctx.lineWidth = 2.5;
+  ctx.strokeText("Keep up the fantastic work and continue achieving new milestones!", 724, 905);
+  ctx.fillText("Keep up the fantastic work and continue achieving new milestones!", 724, 905);
+}
+
+function _cbRoundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function mountTopperBanners() {
+  document.querySelectorAll(".celeb-topper-wrap").forEach(div => {
+    let d; try { d = JSON.parse(div.dataset.tp); } catch (e) { return; }
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width:100%; height:auto; border-radius:10px; display:block;";
+    div.insertBefore(canvas, div.firstChild);
+    _tpCanvases[div.dataset.key] = canvas;
+    celebTopperDraw(canvas, d);
+  });
+}
+
+function celebTopperSave(key) {
+  const c = _tpCanvases[key]; if (!c) return;
+  c.toBlob(b => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = "WorkFlowHub-topper-" + key + ".png"; document.body.appendChild(a); a.click(); a.remove(); }, "image/png");
+}
+
 function celebBigBannerSVG(kind, entries, monthWord) {
   const cfg = CB_BIG[kind], W = 1152, H = 648, id = "bb" + Math.random().toString(36).slice(2, 7), E = _esc;
   const rnd = _cbRand(entries.length * 31 + kind.length);
@@ -9446,7 +9517,12 @@ function renderCelebrations() {
     const yrs = o.years ? `${o.years} yr${o.years === 1 ? "" : "s"}` : "";
     const initials = String(p.full_name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");
     html += `<div class="celeb-card2 ${celebTab}">`;
-    if (!CELEB_CHAMP.includes(celebTab)) html += `<div id="cb-${p.user_id}-${celebTab}" class="celeb-banner${celebTab === "topper" ? " celeb-bigbanner" : ""}">${celebTab === "topper" ? celebTopperPoster({name: p.full_name, value: o.value || 0, label: (o.detail || "").split(" \u00b7 ")[1] || "", photo: celebPhotos[p.user_id] || ""}, ((o.detail || "").match(/([A-Z][a-z]+) \d{4}/) || [, "Last Month"])[1], _v) : celebBannerSVG(celebTab, p.full_name, o.years, _v, o.detail)}<button class="celeb-tool celeb-banner-save" title="Download this wish banner" onclick="celebBannerSave(${p.user_id}, '${celebTab}')">&#11015;</button></div>`;
+    if (celebTab === "topper") {
+      const tpData = {name: p.full_name, value: o.value || 0, label: (o.detail || "").split(" \u00b7 ")[1] || "", photo: celebPhotos[p.user_id] || "", month: ((o.detail || "").match(/([A-Z][a-z]+) \d{4}/) || [, "Last Month"])[1]};
+      html += `<div class="celeb-banner celeb-bigbanner celeb-topper-wrap" data-key="${p.user_id}" data-tp='${_esc(JSON.stringify(tpData))}'><button class="celeb-tool celeb-banner-save" title="Download this poster" onclick="celebTopperSave(${p.user_id})">&#11015;</button></div>`;
+    } else if (!CELEB_CHAMP.includes(celebTab)) {
+      html += `<div id="cb-${p.user_id}-${celebTab}" class="celeb-banner">${celebBannerSVG(celebTab, p.full_name, o.years, _v, o.detail)}<button class="celeb-tool celeb-banner-save" title="Download this wish banner" onclick="celebBannerSave(${p.user_id}, '${celebTab}')">&#11015;</button></div>`;
+    }
     html += `<div class="celeb-head"><span class="celeb-avatar ${celebTab}"${celebPhotos[p.user_id] ? ` style="background:url('${celebPhotos[p.user_id]}') center/cover;color:transparent"` : ""}>${_esc(initials)}</span>` +
       `<div><div class="celeb-name">${_esc(p.full_name)}</div>` +
       (yrs ? `<div class="celeb-sub">${yrs}</div>` : o.detail ? `<div class="celeb-sub">${_esc(o.detail)}</div>` : "") + `</div></div>`;
@@ -9478,6 +9554,7 @@ function renderCelebrations() {
   container.innerHTML = html;
   celebPeople.forEach(p => celebRefreshPreview(p.user_id));
   celebLoadImages();
+  if (celebTab === "topper") mountTopperBanners();
 }
 
 // ---- comment extras: emoji, GIF / picture upload, generated posters ----
