@@ -318,6 +318,7 @@
   .celeb-card2.birthday { border-top-color: #d6336c; }
   .celeb-card2.anniversary { border-top-color: #2b8a3e; }
   .celeb-card2.work_anniversary { border-top-color: #1c7ed6; }
+  .celeb-bigbanner { margin: 0 0 12px; }
   .celeb-banner { position: relative; margin-bottom: 8px; } .celeb-banner-save { position: absolute; right: 6px; top: 6px; opacity: 0; transition: opacity .15s; background: rgba(255,255,255,.9); } .celeb-banner:hover .celeb-banner-save { opacity: 1; }
   .celeb-head { display: flex; align-items: center; gap: 10px; }
   .celeb-avatar { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 14px; flex: none; background: #888; }
@@ -1518,6 +1519,23 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
       <p style="font-size:12px; color:#666; max-width:520px; margin:4px 0 8px;">Work done between midnight and this time still counts as the previous day's date
         (login, assignment, posting, escalation, Production, dashboards). Use 00:00 for a normal midnight change. Allowed: 00:00 to 12:00.</p>
       <button class="action-btn" onclick="saveBusinessDay()">Save Day Change Time</button>
+      <div id="champ-cfg" style="display:none; margin-top:22px; padding-top:14px; border-top:1px solid #ddd;">
+        <h3>Monthly Champions (Today's Celebrations)</h3>
+        <p style="font-size:12px; color:#666; max-width:560px; margin:4px 0 8px;">Production, Quality, Attendance champions and the Topper of the Month are shown on Home for the <b>previous month</b>. Choose when they appear.</p>
+        <label style="display:flex; gap:8px; align-items:center; margin:6px 0;"><input type="checkbox" id="champ-on"> Show monthly champions</label>
+        <div style="display:flex; gap:14px; flex-wrap:wrap;">
+          <label style="max-width:240px;">Start on or after day of month <input id="champ-day" type="number" min="1" max="28" value="1"></label>
+          <label style="max-width:240px;">Show for (working days) <input id="champ-days" type="number" min="1" max="10" value="1"></label>
+        </div>
+        <p style="font-size:12px; color:#666; max-width:560px; margin:4px 0 8px;">They start on the first working day (not a weekend or holiday) on or after the chosen day, and stay for the number of working days set. Default: day 1, 1 working day.</p>
+        <div style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:8px;">
+          <label><input type="checkbox" id="champ-k-production_champion"> Production Champion</label>
+          <label><input type="checkbox" id="champ-k-quality_champion"> Quality Champion</label>
+          <label><input type="checkbox" id="champ-k-attendance_champion"> Attendance Champion</label>
+          <label><input type="checkbox" id="champ-k-topper"> Topper of the Month</label>
+        </div>
+        <button class="action-btn" onclick="saveChampCfg()">Save Champions Settings</button>
+      </div>
       </div>
       <div id="admin-tab-clients" class="fbar" style="display:none;">
         <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
@@ -7681,9 +7699,28 @@ async function showAdminView() {
     const bd = await bdRes.json();
     document.getElementById("business-day-input").value = bd.rollover_time;
   }
+  if (role === "super_admin") loadChampCfg();
 
   await loadUserList();
   if (!editingUserId) { populateReportingManagerDropdown(); fillOrgSelects("", "", ""); } else populateReportingManagerDropdown(document.getElementById("nu-reporting-manager").value);
+}
+
+async function loadChampCfg() {
+  const box = document.getElementById("champ-cfg"); if (!box) return;
+  const r = await authFetch("/settings/champions"); if (!r.ok) return;
+  const c = await r.json(); box.style.display = "";
+  document.getElementById("champ-on").checked = !!c.enabled;
+  document.getElementById("champ-day").value = c.start_day;
+  document.getElementById("champ-days").value = c.show_days;
+  ["production_champion", "quality_champion", "attendance_champion", "topper"].forEach(k => { document.getElementById("champ-k-" + k).checked = (c.kinds || []).includes(k); });
+}
+async function saveChampCfg() {
+  const kinds = ["production_champion", "quality_champion", "attendance_champion", "topper"].filter(k => document.getElementById("champ-k-" + k).checked);
+  const r = await authFetch("/settings/champions", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
+    enabled: document.getElementById("champ-on").checked, start_day: parseInt(document.getElementById("champ-day").value) || 1,
+    show_days: parseInt(document.getElementById("champ-days").value) || 1, kinds})});
+  if (!r.ok) { let m = await r.text(); try { m = JSON.parse(m).detail || m; } catch (_) {} alert("Failed to save: " + m); return; }
+  alert("Monthly champions settings saved.");
 }
 
 async function saveBusinessDay() {
@@ -9117,6 +9154,11 @@ async function loadCelebrations() {
   }
   const people = await res.json();
   _celebCount = people.length; applyHomeCards();
+  try {   // profile pictures for the monthly champion posters
+    const ids = [];
+    CELEB_CHAMP.forEach(k => people.filter(p => (p.occasions || []).some(o => o.kind === k)).slice(0, 60).forEach(p => { if (!ids.includes(p.user_id) && !(p.user_id in celebPhotos)) ids.push(p.user_id); }));
+    if (ids.length) { const pr = await authFetch("/celebrations/photos?ids=" + ids.slice(0, 40).join(",")); if (pr.ok) Object.assign(celebPhotos, await pr.json()); }
+  } catch (e) { /* photos are optional */ }
   if (!people.length) return;                 // nothing to celebrate today
   celebPeople = people;
   renderCelebrations();
@@ -9195,6 +9237,162 @@ function celebBannerSVG(kind, name, years, v, detail) {
     `<text x="300" y="134" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="${sub.length > 52 ? 12 : 14}" fill="${tc}" opacity=".95">${_esc(sub)}</text>` +
     `<text x="300" y="180" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="12" letter-spacing="1.5" fill="${tc}" opacity=".85">— with warm wishes from WorkFlow Hub —</text></svg>`;
 }
+
+// ---------- Big "Congratulations" poster for the monthly champion tabs (Production / Quality / Attendance / Topper) ----------
+const CB_BIG = {
+  production_champion: {head: "PRODUCTION CHAMPIONS", title: "PRODUCTION CHAMPIONS", label: "Production", medals: true},
+  quality_champion: {head: "QUALITY CHAMPIONS", title: "QUALITY CHAMPIONS", label: "Quality", medals: false},
+  attendance_champion: {head: "ATTENDANCE CHAMPIONS", title: "ATTENDANCE CHAMPIONS", label: "Attendance", medals: false},
+  topper: {head: "TOPPER OF THE MONTH", title: "TOPPERS OF THE MONTH", label: "", medals: false},
+};
+function celebTopperSVG(entries, monthWord) {
+  const W = 1152, H = 648, id = "tp" + Math.random().toString(36).slice(2, 7), E = _esc, rnd = _cbRand(entries.length * 17 + 5);
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="width:100%;height:auto;border-radius:12px;display:block;" font-family="'Segoe UI',Arial,sans-serif">`;
+  s += `<defs><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3a6"/><stop offset=".5" stop-color="#f2b705"/><stop offset="1" stop-color="#9a6400"/></linearGradient>
+    <linearGradient id="${id}gh" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#9a6400"/><stop offset=".5" stop-color="#fff3a6"/><stop offset="1" stop-color="#9a6400"/></linearGradient>
+    <radialGradient id="${id}bg" cx=".5" cy=".12" r=".95"><stop offset="0" stop-color="#4b2a86"/><stop offset=".55" stop-color="#1a1247"/><stop offset="1" stop-color="#090622"/></radialGradient>
+    <linearGradient id="${id}cd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2d1d6b" stop-opacity=".95"/><stop offset="1" stop-color="#120b34" stop-opacity=".95"/></linearGradient>
+    <radialGradient id="${id}sp"><stop offset="0" stop-color="#ffe9a0" stop-opacity=".9"/><stop offset="1" stop-color="#ffe9a0" stop-opacity="0"/></radialGradient></defs>`;
+  s += `<rect width="${W}" height="${H}" fill="url(#${id}bg)"/>`;
+  for (let i = 0; i < 11; i++) { const a = -1.9 + i * .18; s += `<polygon points="576,-10 ${576 + Math.cos(a + 1.57) * 900},${Math.sin(a + 1.57) * 900 + 200} ${576 + Math.cos(a + 1.66) * 900},${Math.sin(a + 1.66) * 900 + 200}" fill="#ffe9a0" opacity=".05"/>`; }
+  s += `<ellipse cx="576" cy="40" rx="420" ry="120" fill="url(#${id}sp)" opacity=".5"/>`;
+  for (let i = 0; i < 70; i++) { const x = rnd() * W, y = rnd() * H, r = .8 + rnd() * 2.2; s += `<circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${r.toFixed(1)}" fill="#ffe27a" opacity="${(.25 + rnd() * .6).toFixed(2)}"/>`; }
+  for (let i = 0; i < 14; i++) { const x = rnd() * W, y = rnd() * (H - 60), r = 5 + rnd() * 8; s += `<path d="M${x.toFixed(0)} ${(y - r).toFixed(0)} L${(x + r * .28).toFixed(0)} ${(y - r * .28).toFixed(0)} L${(x + r).toFixed(0)} ${y.toFixed(0)} L${(x + r * .28).toFixed(0)} ${(y + r * .28).toFixed(0)} L${x.toFixed(0)} ${(y + r).toFixed(0)} L${(x - r * .28).toFixed(0)} ${(y + r * .28).toFixed(0)} L${(x - r).toFixed(0)} ${y.toFixed(0)} L${(x - r * .28).toFixed(0)} ${(y - r * .28).toFixed(0)}Z" fill="#ffe27a" opacity=".7"/>`; }
+  s += `<rect x="10" y="10" width="${W - 20}" height="${H - 20}" rx="16" fill="none" stroke="url(#${id}g)" stroke-width="3"/><rect x="20" y="20" width="${W - 40}" height="${H - 40}" rx="12" fill="none" stroke="#e0b64a" stroke-width="1" opacity=".5"/>`;
+  // crown + title
+  s += `<g transform="translate(576 62)"><path d="M-46 22 L-54 -22 L-26 0 L0 -34 L26 0 L54 -22 L46 22Z" fill="url(#${id}g)" stroke="#fff3a6" stroke-width="1.5"/><rect x="-46" y="22" width="92" height="10" rx="3" fill="url(#${id}g)"/><circle cx="-54" cy="-24" r="5" fill="#ff5a7a"/><circle cx="0" cy="-37" r="6" fill="#5ad1ff"/><circle cx="54" cy="-24" r="5" fill="#ff5a7a"/></g>`;
+  s += `<text x="576" y="150" text-anchor="middle" font-family="Impact,'Arial Black',sans-serif" font-size="62" letter-spacing="4" fill="url(#${id}g)" stroke="#5a3b00" stroke-width="1.2">TOPPER OF THE MONTH</text>`;
+  s += `<path d="M300 168 H460 M692 168 H852" stroke="url(#${id}gh)" stroke-width="2"/><text x="576" y="174" text-anchor="middle" font-size="15" letter-spacing="6" font-weight="700" fill="#f6e3a1">${E(monthWord.toUpperCase())} · BEST IN EACH DEPARTMENT</text>`;
+  const shown = entries.slice(0, 6), more = Math.max(0, entries.length - 6), n = shown.length, big = n <= 3;
+  const photoEl = (e, cx, cy, r, k) => {
+    const ini = String(e.name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(t => t[0].toUpperCase()).join("");
+    let o = `<circle cx="${cx}" cy="${cy}" r="${r + 9}" fill="url(#${id}g)"/><circle cx="${cx}" cy="${cy}" r="${r + 4}" fill="#120b34"/>`;
+    if (e.photo) o += `<clipPath id="${id}c${k}"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath><image href="${e.photo}" x="${cx - r}" y="${cy - r}" width="${r * 2}" height="${r * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id}c${k})"/>`;
+    else o += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#3b2a85"/><text x="${cx}" y="${cy + r * .22}" text-anchor="middle" font-size="${r * .7}" font-weight="800" fill="#fff">${E(ini)}</text>`;
+    return o;
+  };
+  const laurel = (cx, cy, r) => [-1, 1].map(d => Array.from({length: 7}, (_, i) => { const a = (-70 + i * 22) * Math.PI / 180 * d + (d < 0 ? Math.PI : 0), x = cx + Math.cos(a) * (r + 16), y = cy + Math.sin(a) * (r + 16); return `<ellipse cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" rx="5" ry="11" fill="url(#${id}g)" transform="rotate(${(a * 180 / Math.PI + 90).toFixed(0)} ${x.toFixed(1)} ${y.toFixed(1)})" opacity=".9"/>`; }).join("")).join("");
+  shown.forEach((e, i) => {
+    const vs = e.value.toFixed(2) + "%", nm = String(e.name || ""), dept = String(e.label || "").slice(0, 26);
+    if (big) {
+      const cw = 340, gap = 34, tot = n * cw + (n - 1) * gap, x0 = (W - tot) / 2 + i * (cw + gap), cx = x0 + cw / 2;
+      s += `<rect x="${x0}" y="205" width="${cw}" height="345" rx="22" fill="url(#${id}cd)" stroke="url(#${id}g)" stroke-width="2.5"/>`;
+      s += laurel(cx, 314, 60) + photoEl(e, cx, 314, 60, i);
+      s += `<g transform="translate(${cx} 218) scale(.55)"><path d="M-46 22 L-54 -22 L-26 0 L0 -34 L26 0 L54 -22 L46 22Z" fill="url(#${id}g)"/></g>`;
+      s += `<text x="${cx}" y="428" text-anchor="middle" font-size="${nm.length > 22 ? 19 : 23}" font-weight="800" fill="#fff">${E(nm)}</text>`;
+      s += `<rect x="${cx - 88}" y="438" width="176" height="26" rx="13" fill="url(#${id}g)"/><text x="${cx}" y="456" text-anchor="middle" font-size="13" font-weight="800" fill="#2b1b00" letter-spacing=".5">${E(dept.toUpperCase() || "DEPARTMENT TOPPER")}</text>`;
+      s += `<text x="${cx}" y="510" text-anchor="middle" font-family="Impact,'Arial Black',sans-serif" font-size="46" fill="url(#${id}g)">${vs}</text><text x="${cx}" y="536" text-anchor="middle" font-size="12" letter-spacing="2" fill="#cdbfff">PRODUCTION TOPPER</text>`;
+    } else {
+      const cw = 340, gap = 34, row = Math.floor(i / 3), col = i % 3, inRow = Math.min(3, n - row * 3), tot = inRow * cw + (inRow - 1) * gap, x0 = (W - tot) / 2 + col * (cw + gap), y0 = 200 + row * 178, cy = y0 + 80;
+      s += `<rect x="${x0}" y="${y0}" width="${cw}" height="162" rx="18" fill="url(#${id}cd)" stroke="url(#${id}g)" stroke-width="2"/>`;
+      s += photoEl(e, x0 + 62, cy, 40, i);
+      s += `<text x="${x0 + 120}" y="${y0 + 52}" font-size="${nm.length > 20 ? 15 : 18}" font-weight="800" fill="#fff">${E(nm)}</text>`;
+      s += `<rect x="${x0 + 120}" y="${y0 + 64}" width="${Math.min(200, 14 + dept.length * 8)}" height="22" rx="11" fill="url(#${id}g)"/><text x="${x0 + 128}" y="${y0 + 79}" font-size="11.5" font-weight="800" fill="#2b1b00">${E(dept.toUpperCase() || "TOPPER")}</text>`;
+      s += `<text x="${x0 + 120}" y="${y0 + 130}" font-family="Impact,'Arial Black',sans-serif" font-size="38" fill="url(#${id}g)">${vs}</text><text x="${x0 + 120 + vs.length * 21 + 8}" y="${y0 + 128}" font-size="12" fill="#cdbfff">Production</text>`;
+    }
+  });
+  if (more) s += `<text x="576" y="${big ? 574 : 566}" text-anchor="middle" font-size="13" fill="#cdbfff">+${more} more department topper${more === 1 ? "" : "s"} below</text>`;
+  s += `<path d="M230 590 Q576 608 922 590 V626 Q576 644 230 626Z" fill="none" stroke="url(#${id}g)" stroke-width="2"/><text x="576" y="615" text-anchor="middle" font-family="'Segoe Script','Brush Script MT',cursive" font-style="italic" font-size="21" fill="#fff3c4">Excellence in every number — congratulations, champions! \u{1F31F}</text></svg>`;
+  return s;
+}
+function celebBigBannerSVG(kind, entries, monthWord) {
+  if (kind === "topper") return celebTopperSVG(entries, monthWord);
+  const cfg = CB_BIG[kind], W = 1152, H = 648, id = "bb" + Math.random().toString(36).slice(2, 7), E = _esc;
+  const rnd = _cbRand(entries.length * 31 + kind.length);
+  const gold = `<linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3a6"/><stop offset=".5" stop-color="#f2b705"/><stop offset="1" stop-color="#9a6400"/></linearGradient>`;
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="width:100%;height:auto;border-radius:12px;display:block;" font-family="'Segoe UI',Arial,sans-serif">`;
+  s += `<defs>${gold}
+    <linearGradient id="${id}bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff8e8"/><stop offset=".5" stop-color="#f6ecff"/><stop offset="1" stop-color="#fff3df"/></linearGradient>
+    <linearGradient id="${id}mr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b3265f"/><stop offset="1" stop-color="#6e0f35"/></linearGradient>
+    <linearGradient id="${id}nv" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1a1247"/><stop offset="1" stop-color="#52207f"/></linearGradient>
+    <linearGradient id="${id}sv" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4f4f4"/><stop offset="1" stop-color="#9aa0a6"/></linearGradient>
+    <linearGradient id="${id}br" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f0b27a"/><stop offset="1" stop-color="#9c5a1c"/></linearGradient>
+    <radialGradient id="${id}gl"><stop offset="0" stop-color="#fff9d6" stop-opacity="1"/><stop offset="1" stop-color="#fff9d6" stop-opacity="0"/></radialGradient></defs>`;
+  s += `<rect width="${W}" height="${H}" fill="url(#${id}bg)"/>`;
+  // corner shapes + mottos
+  s += `<path d="M0 0 H210 Q150 70 90 110 Q40 150 0 170Z" fill="url(#${id}nv)"/><path d="M${W} 0 H${W - 210} Q${W - 150} 70 ${W - 90} 110 Q${W - 40} 150 ${W} 170Z" fill="url(#${id}nv)"/>`;
+  s += `<path d="M0 ${H - 120} Q200 ${H - 190} 420 ${H - 130} T${W} ${H - 150} V${H} H0Z" fill="url(#${id}nv)"/><path d="M0 ${H - 120} Q200 ${H - 190} 420 ${H - 130} T${W} ${H - 150}" fill="none" stroke="url(#${id}g)" stroke-width="5"/>`;
+  s += `<g font-family="'Segoe Script','Brush Script MT',cursive" font-style="italic" fill="#fff" font-size="15"><text x="14" y="38" transform="rotate(-8 14 38)">People Perform</text><text x="14" y="58" transform="rotate(-8 14 58)">Progress Together!</text><text x="${W - 14}" y="38" text-anchor="end" transform="rotate(8 ${W - 14} 38)">Same Team</text><text x="${W - 14}" y="58" text-anchor="end" transform="rotate(8 ${W - 14} 58)">Bigger Success!</text></g>`;
+  // confetti
+  for (let i = 0; i < 46; i++) { const c = ["#f2b705", "#b3265f", "#ffffff", "#7c4dff"][i % 4], x = rnd() * W, y = rnd() * (H - 130); s += `<rect x="${x.toFixed(0)}" y="${y.toFixed(0)}" width="${4 + rnd() * 6}" height="${2 + rnd() * 4}" fill="${c}" opacity=".7" transform="rotate(${(rnd() * 180).toFixed(0)} ${x.toFixed(0)} ${y.toFixed(0)})"/>`; }
+  // title ribbon
+  s += `<polygon points="170,70 260,70 260,140 190,140 215,105" fill="#7a1236"/><polygon points="${W - 170},70 ${W - 260},70 ${W - 260},140 ${W - 190},140 ${W - 215},105" fill="#7a1236"/>`;
+  s += `<path d="M236 38 Q576 12 916 38 V132 Q576 108 236 132Z" fill="url(#${id}mr)" stroke="url(#${id}g)" stroke-width="4"/>`;
+  s += `<text x="576" y="92" text-anchor="middle" font-family="Impact,'Arial Black',sans-serif" font-size="58" letter-spacing="2" fill="url(#${id}g)" stroke="#5a0a28" stroke-width="1.5">CONGRATULATIONS</text>`;
+  s += `<text x="576" y="122" text-anchor="middle" font-family="'Arial Black',Arial,sans-serif" font-size="21" fill="#fff" letter-spacing="1">TO OUR ${E(monthWord.toUpperCase())} ${E(cfg.title)}!</text>`;
+  s += `<text x="576" y="158" text-anchor="middle" font-size="12" letter-spacing="4" fill="#6b4a7a">— STARS TODAY ★ A BRIGHTER TOMORROW —</text>`;
+  // trophy
+  const cx = 576;
+  s += `<circle cx="${cx}" cy="305" r="150" fill="url(#${id}gl)"/>`;
+  for (let i = 0; i < 9; i++) s += `<polygon points="${cx},300 ${cx + Math.cos(i * .7 - 1.2) * 190},${300 + Math.sin(i * .7 - 1.2) * 190} ${cx + Math.cos(i * .7 - 1.1) * 190},${300 + Math.sin(i * .7 - 1.1) * 190}" fill="#fff6c8" opacity=".35"/>`;
+  [-1, 1].forEach(d => { for (let i = 0; i < 6; i++) s += `<ellipse cx="${cx + d * (92 - i * 3)}" cy="${380 - i * 24}" rx="9" ry="19" fill="url(#${id}g)" transform="rotate(${d * (28 - i * 6)} ${cx + d * (92 - i * 3)} ${380 - i * 24})" opacity=".9"/>`; });
+  s += `<path d="M${cx - 62} 250 Q${cx - 118} 255 ${cx - 105} 305 Q${cx - 92} 340 ${cx - 52} 332" fill="none" stroke="url(#${id}g)" stroke-width="10"/><path d="M${cx + 62} 250 Q${cx + 118} 255 ${cx + 105} 305 Q${cx + 92} 340 ${cx + 52} 332" fill="none" stroke="url(#${id}g)" stroke-width="10"/>`;
+  s += `<path d="M${cx - 66} 246 H${cx + 66} C${cx + 66} 318 ${cx + 38} 350 ${cx} 358 C${cx - 38} 350 ${cx - 66} 318 ${cx - 66} 246Z" fill="url(#${id}g)" stroke="#8a5a00" stroke-width="2"/>`;
+  s += `<rect x="${cx - 10}" y="356" width="20" height="30" fill="url(#${id}g)"/><rect x="${cx - 44}" y="384" width="88" height="14" rx="4" fill="url(#${id}g)"/><rect x="${cx - 76}" y="396" width="152" height="30" rx="6" fill="#16102e"/><rect x="${cx - 52}" y="403" width="104" height="16" rx="3" fill="url(#${id}g)"/>`;
+  s += `<text x="${cx}" y="403" text-anchor="middle" font-size="7" font-weight="700" fill="#16102e" dy="8">BRIGHTER RESULTS</text>`;
+  s += `<path d="M${cx - 30} 236 L${cx - 22} 214 L${cx - 10} 228 L${cx} 208 L${cx + 10} 228 L${cx + 22} 214 L${cx + 30} 236Z" fill="url(#${id}g)" stroke="#8a5a00"/>`;
+  s += `<text x="${cx}" y="282" text-anchor="middle" font-size="13" font-weight="800" fill="#4a2f00">TEAM</text><text x="${cx}" y="298" text-anchor="middle" font-size="13" font-weight="800" fill="#4a2f00">EXCELLENCE</text><text x="${cx}" y="314" text-anchor="middle" font-size="9" font-weight="700" fill="#4a2f00">OUR STRENGTH</text>`;
+  // panels
+  const rowsFor = (list, x, w, y0, startRank) => {
+    let o = "";
+    list.forEach((e, i) => {
+      const y = y0 + i * 68, rank = startRank + i, cy = y + 31;
+      o += `<rect x="${x}" y="${y}" width="${w}" height="62" rx="16" fill="#fff" fill-opacity=".78" stroke="#e0b64a" stroke-width="1.5"/>`;
+      if (cfg.medals && rank <= 3) {
+        const mf = rank === 1 ? `url(#${id}g)` : rank === 2 ? `url(#${id}sv)` : `url(#${id}br)`;
+        o += `<circle cx="${x + 32}" cy="${cy}" r="21" fill="${mf}" stroke="#7a5a00" stroke-width="2"/><text x="${x + 32}" y="${cy + 9}" text-anchor="middle" font-size="25" font-weight="900" fill="#3b2400">${rank}</text>`;
+      } else {
+        o += `<polygon points="${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => { const a = Math.PI / 5 * k - Math.PI / 2, r = k % 2 ? 9 : 21; return (x + 32 + r * Math.cos(a)).toFixed(1) + "," + (cy + 1 + r * Math.sin(a)).toFixed(1); }).join(" ")}" fill="url(#${id}g)" stroke="#8a5a00" stroke-width="1.5"/>`;
+      }
+      const px = x + 84;
+      const ini = String(e.name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(t => t[0].toUpperCase()).join("");
+      if (e.photo) o += `<clipPath id="${id}c${rank}"><circle cx="${px}" cy="${cy}" r="24"/></clipPath><image href="${e.photo}" x="${px - 24}" y="${cy - 24}" width="48" height="48" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id}c${rank})"/><circle cx="${px}" cy="${cy}" r="24" fill="none" stroke="#e0b64a" stroke-width="2.5"/>`;
+      else o += `<circle cx="${px}" cy="${cy}" r="24" fill="url(#${id}nv)" stroke="#e0b64a" stroke-width="2.5"/><text x="${px}" y="${cy + 6}" text-anchor="middle" font-size="17" font-weight="800" fill="#fff">${E(ini)}</text>`;
+      const nm = String(e.name || ""), nf = nm.length > 24 ? 12.5 : nm.length > 19 ? 14.5 : 16.5, vs = e.value.toFixed(2) + "%";
+      o += `<text x="${px + 34}" y="${y + 24}" font-size="${nf}" font-weight="800" fill="#1a1247">${E(nm)}</text>`;
+      o += `<text x="${px + 34}" y="${y + 50}" font-size="25" font-weight="900" fill="#7a1236">${vs}</text><text x="${px + 34 + vs.length * 17.5 + 8}" y="${y + 50}" font-size="12.5" font-weight="600" fill="#4a4060">${E((e.label || cfg.label || "").slice(0, 22))}</text>`;
+    });
+    return o;
+  };
+  const head = (x, w, y, text) => `<rect x="${x}" y="${y}" width="${w}" height="38" rx="19" fill="url(#${id}nv)" stroke="url(#${id}g)" stroke-width="2.5"/><text x="${x + w / 2}" y="${y + 25}" text-anchor="middle" font-size="16" font-weight="800" fill="#fff" letter-spacing=".5">${E(text)}</text>`;
+  const L = entries.slice(0, 3), R = entries.slice(3, 6), more = Math.max(0, entries.length - 6);
+  s += head(36, 408, 190, "★ " + cfg.head) + rowsFor(L, 36, 408, 236, 1);
+  if (R.length) s += head(708, 408, 190, "★ OUTSTANDING PERFORMERS") + rowsFor(R, 708, 408, 236, 4);
+  else s += `<rect x="708" y="190" width="408" height="246" rx="18" fill="#fff" fill-opacity=".6" stroke="#e0b64a" stroke-width="1.5"/><text x="912" y="262" text-anchor="middle" font-family="'Segoe Script','Brush Script MT',cursive" font-size="24" fill="#7a1236">Excellence is a habit,</text><text x="912" y="298" text-anchor="middle" font-family="'Segoe Script','Brush Script MT',cursive" font-size="24" fill="#7a1236">not an act!</text><text x="912" y="352" text-anchor="middle" font-size="40" fill="#e0a800">★ ★ ★</text><text x="912" y="396" text-anchor="middle" font-size="14" font-weight="700" fill="#4a4060">${entries.length} champion${entries.length === 1 ? "" : "s"} this month</text>`;
+  s += `<text x="576" y="466" text-anchor="middle" font-size="14.5" fill="#33284d">Your dedication, commitment and consistent efforts have played a significant role in our team's success.${more ? " (+" + more + " more champion" + (more === 1 ? "" : "s") + " below)" : ""}</text>`;
+  s += `<text x="576" y="486" text-anchor="middle" font-size="14.5" fill="#33284d">Thank you for maintaining high standards of productivity and quality while continuously striving for excellence.</text>`;
+  // values strip
+  s += `<rect x="150" y="498" width="852" height="48" rx="24" fill="#fff6dc" stroke="#e0b64a" stroke-width="1.5"/>`;
+  [["Productivity", "Excellence", "#c0264f"], ["Quality", "Excellence", "#1971c2"], ["Teamwork", "", "#2f9e44"], ["Commitment", "", "#5f3dc4"], ["Continuous", "Improvement", "#e8590c"]].forEach((v, i) => {
+    const x = 186 + i * 168;
+    s += `<circle cx="${x}" cy="522" r="17" fill="${v[2]}"/><text x="${x}" y="528" text-anchor="middle" font-size="16" fill="#fff">★</text><text x="${x + 25}" y="${v[1] ? 518 : 526}" font-size="12" font-weight="700" fill="#33284d">${v[0]}</text>${v[1] ? `<text x="${x + 25}" y="533" font-size="12" font-weight="700" fill="#33284d">${v[1]}</text>` : ""}`;
+  });
+  // bottom ribbon
+  s += `<polygon points="170,566 250,566 250,612 190,612 210,589" fill="#7a1236"/><polygon points="${W - 170},566 ${W - 250},566 ${W - 250},612 ${W - 190},612 ${W - 210},589" fill="#7a1236"/>`;
+  s += `<path d="M236 558 Q576 574 916 558 V612 Q576 628 236 612Z" fill="url(#${id}mr)" stroke="url(#${id}g)" stroke-width="3"/>`;
+  s += `<text x="576" y="592" text-anchor="middle" font-family="'Segoe Script','Brush Script MT',cursive" font-style="italic" font-size="22" fill="#fff">Keep up the fantastic work and continue achieving new milestones! \u{1F680}</text>`;
+  s += `<text x="576" y="636" text-anchor="middle" font-size="12" letter-spacing="5" fill="#e9d9ff">— TOGETHER WE ACHIEVE EXCELLENCE —</text></svg>`;
+  return s;
+}
+
+let celebPhotos = {};
+function celebBigSave(kind) {
+  const el = document.getElementById("cb-big-" + kind); if (!el) return;
+  const svg = el.querySelector("svg"); if (!svg) return;
+  const xml = new XMLSerializer().serializeToString(svg), img = new Image();
+  img.onload = () => {
+    const c = document.createElement("canvas"); c.width = 2304; c.height = 1296; c.getContext("2d").drawImage(img, 0, 0, 2304, 1296);
+    c.toBlob(b => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = "WorkFlowHub-" + kind + ".png"; document.body.appendChild(a); a.click(); a.remove(); }, "image/png");
+  };
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+}
+const CELEB_CHAMP = ["production_champion", "quality_champion", "attendance_champion", "topper"];
+function celebBigHTML(kind, list) {
+  const rows = list.map(({p, o}) => ({name: p.full_name, value: o.value == null ? 0 : o.value, label: kind === "topper" ? ((o.detail || "").split(" \u00b7 ")[1] || "") : "", photo: celebPhotos[p.user_id] || ""}))
+    .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+  const mw = ((list[0] && list[0].o.detail || "").match(/([A-Z][a-z]+) \d{4}/) || [, "Last Month"])[1];
+  return `<div id="cb-big-${kind}" class="celeb-banner celeb-bigbanner">${celebBigBannerSVG(kind, rows, mw)}<button class="celeb-tool celeb-banner-save" title="Download this poster" onclick="celebBigSave('${kind}')">&#11015;</button></div>`;
+}
 function celebBannerSave(uid, kind) {
   const el = document.getElementById("cb-" + uid + "-" + kind); if (!el) return;
   const svg = el.querySelector("svg"); if (!svg) return;
@@ -9218,6 +9416,7 @@ function renderCelebrations() {
 
   let html = `<div class="celeb-tabs">` + kinds.map(x =>
     `<button class="celeb-tab ${x.k}${x.k === celebTab ? " active" : ""}" onclick="celebSetTab('${x.k}')">${x.icon} ${_esc(x.label)} <span class="celeb-count">${byKind[x.k].length}</span></button>`).join("") + `</div>`;
+  if (CELEB_CHAMP.includes(celebTab)) html += celebBigHTML(celebTab, byKind[celebTab]);
   html += `<div class="celeb-grid">`;
   const _doy = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0)) / 86400000);
   const _order = byKind[celebTab].map(x => x.p.user_id).sort((a, b) => a - b);   // same order for everyone, so each person on the day gets a different design
@@ -9226,8 +9425,8 @@ function renderCelebrations() {
     const yrs = o.years ? `${o.years} yr${o.years === 1 ? "" : "s"}` : "";
     const initials = String(p.full_name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");
     html += `<div class="celeb-card2 ${celebTab}">`;
-    html += `<div id="cb-${p.user_id}-${celebTab}" class="celeb-banner">${celebBannerSVG(celebTab, p.full_name, o.years, _v, o.detail)}<button class="celeb-tool celeb-banner-save" title="Download this wish banner" onclick="celebBannerSave(${p.user_id}, '${celebTab}')">&#11015;</button></div>`;
-    html += `<div class="celeb-head"><span class="celeb-avatar ${celebTab}">${_esc(initials)}</span>` +
+    if (!CELEB_CHAMP.includes(celebTab)) html += `<div id="cb-${p.user_id}-${celebTab}" class="celeb-banner">${celebBannerSVG(celebTab, p.full_name, o.years, _v, o.detail)}<button class="celeb-tool celeb-banner-save" title="Download this wish banner" onclick="celebBannerSave(${p.user_id}, '${celebTab}')">&#11015;</button></div>`;
+    html += `<div class="celeb-head"><span class="celeb-avatar ${celebTab}"${celebPhotos[p.user_id] ? ` style="background:url('${celebPhotos[p.user_id]}') center/cover;color:transparent"` : ""}>${_esc(initials)}</span>` +
       `<div><div class="celeb-name">${_esc(p.full_name)}</div>` +
       (yrs ? `<div class="celeb-sub">${yrs}</div>` : o.detail ? `<div class="celeb-sub">${_esc(o.detail)}</div>` : "") + `</div></div>`;
     const _firstKind = ((p.occasions || [])[0] || {}).kind;
