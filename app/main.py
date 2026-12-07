@@ -6355,6 +6355,43 @@ CHAMP_KINDS = ("production_champion", "quality_champion", "attendance_champion",
 _champ_cache = {}
 
 
+CHAMP_CFG_KEY = "champions_cfg"
+
+
+def _champ_cfg(db: Session) -> dict:
+    import json as _json
+    cfg = {"enabled": True, "start_day": 1, "show_days": 1, "kinds": list(CHAMP_KINDS)}
+    try:
+        cfg.update(_json.loads(_setting(db, CHAMP_CFG_KEY, "") or "{}"))
+    except Exception:
+        pass
+    return cfg
+
+
+@app.get("/settings/champions")
+def get_champions_cfg(current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    return _champ_cfg(db)
+
+
+@app.put("/settings/champions")
+def set_champions_cfg(payload: dict, current_user: models.User = Depends(auth.require_role("super_admin")), db: Session = Depends(get_db)):
+    import json as _json
+    try:
+        cfg = {"enabled": bool(payload.get("enabled")), "start_day": int(payload.get("start_day", 1)), "show_days": int(payload.get("show_days", 1)),
+               "kinds": [k for k in payload.get("kinds", []) if k in CHAMP_KINDS]}
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Day numbers must be whole numbers")
+    if not 1 <= cfg["start_day"] <= 28:
+        raise HTTPException(status_code=400, detail="Start day must be between 1 and 28")
+    if not 1 <= cfg["show_days"] <= 10:
+        raise HTTPException(status_code=400, detail="Show for between 1 and 10 working days")
+    _audit(db, current_user, "Setting", "Changed monthly champions display", details=_json.dumps(cfg))
+    _set_setting(db, CHAMP_CFG_KEY, _json.dumps(cfg))
+    db.commit()
+    _champ_cache.clear()
+    return cfg
+
+
 def _monthly_champions(db: Session, today: date) -> dict:
     """
     On the first working day of a month only, the previous month's champions (empty dict on every other day):
@@ -6365,11 +6402,20 @@ def _monthly_champions(db: Session, today: date) -> dict:
                            Attendance 100%, no late login, no early leave / missing logout and no break over the limit
     Cached for 10 minutes so the Home screen stays quick.
     """
+    cfg = _champ_cfg(db)
+    if not cfg["enabled"] or not cfg["kinds"]:
+        return {}
     first = today.replace(day=1)
     hol = _hol_set(db, first, today)
-    if _is_off_day(today, hol) or any(not _is_off_day(first + timedelta(days=i), hol) for i in range((today - first).days)):
+    # window = the first `show_days` working days on or after `start_day` of this month
+    window, d = [], first.replace(day=cfg["start_day"])
+    while len(window) < cfg["show_days"] and d.month == first.month:
+        if not _is_off_day(d, hol):
+            window.append(d)
+        d += timedelta(days=1)
+    if today not in window:
         return {}
-    ck = today.isoformat()
+    ck = today.isoformat() + "|" + ",".join(cfg["kinds"])
     hit = _champ_cache.get(ck)
     if hit and (datetime.utcnow() - hit[0]).total_seconds() < 600:
         return hit[1]
@@ -6404,19 +6450,19 @@ def _monthly_champions(db: Session, today: date) -> dict:
         by_name.setdefault((r["employee"], r["employee_id"]), r)
     for uid, u in users.items():
         pr = prod.get(uid)
-        prod_pct = round(pr[0] / pr[1] * 100, 1) if pr and pr[1] else None
+        prod_pct = round(pr[0] / pr[1] * 100, 2) if pr and pr[1] else None
         q = qual.get(uid)
-        qual_pct = round((q[0] - q[1]) / q[0] * 100, 1) if q and q[0] else None
+        qual_pct = round((q[0] - q[1]) / q[0] * 100, 2) if q and q[0] else None
         a = by_name.get((u.full_name, u.employee_id or ""))
         att_ok = bool(a and a["working_days"] + a["leave"] + a["sick"] > 0 and a["no_login_days"] == 0 and a["leave"] == 0 and a["sick"] == 0
                       and a["days_present"] >= a["working_days"] > 0)
         base = {"user_id": uid, "full_name": u.full_name, "department": u.department or "No department"}
         if prod_pct is not None and prod_pct > 110:
-            out["production_champion"].append({**base, "detail": f"Production {prod_pct:g}% in {label}"})
+            out["production_champion"].append({**base, "value": prod_pct, "detail": f"Production {prod_pct:g}% in {label}"})
         if qual_pct is not None and qual_pct >= 100:
-            out["quality_champion"].append({**base, "detail": f"100% quality in {label}"})
+            out["quality_champion"].append({**base, "value": 100.0, "detail": f"100% quality in {label}"})
         if att_ok:
-            out["attendance_champion"].append({**base, "detail": f"100% attendance in {label}"})
+            out["attendance_champion"].append({**base, "value": 100.0, "detail": f"100% attendance in {label}"})
         clean = att_ok and a["late_days"] == 0 and a["break_limit_days"] == 0 and a["long_break_days"] == 0 \
             and a["no_logout_days"] == 0 and a["left_early_days"] == 0
         if clean and qual_pct is not None and qual_pct >= 100 and prod_pct is not None:
@@ -6430,9 +6476,10 @@ def _monthly_champions(db: Session, today: date) -> dict:
         m = max(x["_prod"] for x in lst)
         for x in lst:
             if x["_prod"] == m:
-                tops.append({"user_id": x["user_id"], "full_name": x["full_name"], "department": dept,
+                tops.append({"user_id": x["user_id"], "full_name": x["full_name"], "department": dept, "value": m,
                              "detail": f"Topper of {label} \u00b7 {dept} \u00b7 Production {m:g}%"})
     out["topper"] = tops
+    out = {k: (v if k in cfg["kinds"] else []) for k, v in out.items()}
     _champ_cache[ck] = (datetime.utcnow(), out)
     return out
 
@@ -6488,7 +6535,7 @@ def todays_celebrations(
             p = people_by_id.get(c["user_id"])
             if p is None:
                 p = people_by_id[c["user_id"]] = {"user_id": c["user_id"], "full_name": c["full_name"], "occasions": []}
-            p["occasions"].append({"kind": kind, "years": None, "detail": c["detail"]})
+            p["occasions"].append({"kind": kind, "years": None, "detail": c["detail"], "value": c.get("value")})
 
     if not people_by_id:
         return []
@@ -6538,6 +6585,23 @@ def todays_celebrations(
             })
         p["comments"] = enriched
     return people
+
+
+@app.get("/celebrations/photos")
+def celebration_photos(
+    ids: str = "",
+    current_user: models.User = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Profile pictures of the people on the Today's Celebrations posters ({user_id: data-URL}); at most 40 at a time."""
+    try:
+        want = [int(x) for x in ids.split(",") if x.strip()][:40]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="ids must be numbers")
+    if not want:
+        return {}
+    rows = db.query(models.User.id, models.User.photo).filter(models.User.id.in_(want), models.User.employment_status == "Active").all()
+    return {r.id: r.photo for r in rows if r.photo}
 
 
 @app.post("/celebrations/{target_user_id}/comments", response_model=schemas.CelebrationCommentOut)
