@@ -6490,11 +6490,12 @@ def todays_celebrations(
     db: Session = Depends(get_db),
 ):
     """
-    Every active user, across the whole org (any role, any process), whose
-    birthday or work anniversary falls on today's calendar date. Open to
-    anyone logged in — this isn't process-scoped. Returns an empty list on
-    any day nobody's celebrating, so the frontend can hide the section
-    entirely rather than show an empty state.
+    Every active user whose birthday, anniversary or work anniversary falls
+    on today's calendar date, plus the monthly champions (see
+    _monthly_champions). Colleague / Team Lead / Admin / Manager only see
+    people in their own sub department; Super Admin sees the whole org.
+    Returns an empty list on any day nobody's celebrating, so the frontend
+    can hide the section entirely rather than show an empty state.
     """
     # "Today" has to mean today in India, not on the server — the server
     # (Render) runs in UTC, so for roughly the first 5.5 hours of every
@@ -6502,6 +6503,7 @@ def todays_celebrations(
     # delaying a real celebration or holding yesterday's over too long.
     today = datetime.now(IST).date()
     users = db.query(models.User).filter(models.User.employment_status == "Active").all()
+    sub_dept_by_id = {u.id: u.sub_department for u in users}
     people_by_id = {}
     for u in users:
         occasions = []
@@ -6536,6 +6538,12 @@ def todays_celebrations(
             if p is None:
                 p = people_by_id[c["user_id"]] = {"user_id": c["user_id"], "full_name": c["full_name"], "occasions": []}
             p["occasions"].append({"kind": kind, "years": None, "detail": c["detail"], "value": c.get("value")})
+
+    # Colleague / Team Lead / Admin / Manager only see their own sub department's
+    # celebrations and champions; Super Admin (and anyone with no sub department
+    # set) still sees the whole org, as before.
+    if current_user.role in ("colleague", "team_lead", "admin", "manager") and current_user.sub_department:
+        people_by_id = {uid: p for uid, p in people_by_id.items() if sub_dept_by_id.get(uid) == current_user.sub_department}
 
     if not people_by_id:
         return []
