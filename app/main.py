@@ -40,9 +40,9 @@ Base.metadata.create_all(bind=engine)
 # start, which means a deploy no longer depends on someone running the ALTER by hand.
 # Escalation teams that work a queue of their own. Which team an escalation goes to
 # depends on its category: EOB not found -> Recon (and Recon may pass it on to Calling);
-# Patient not found / Invoice Creation / Clarification -> Onshore.
+# Patient not found / Invoice Creation / Clarification -> Escalation (role/team key: onshore).
 TEAM_ROLES = ("onshore", "recon", "calling")
-TEAM_LABELS = {"onshore": "Onshore", "recon": "Recon", "calling": "Calling"}
+TEAM_LABELS = {"onshore": "Escalation", "recon": "Recon", "calling": "Calling"}
 TEAM_FOR_CATEGORY = {
     "Patient not found": "onshore", "Invoice Creation": "onshore", "Clarification": "onshore",
     "EOB not found": "recon",
@@ -729,7 +729,7 @@ def update_my_profile(
     db: Session = Depends(get_db),
 ):
     """
-    Self-service profile edit for Colleague, Team Lead, Admin, Quality and Onshore:
+    Self-service profile edit for Colleague, Team Lead, Admin, Quality and Escalation:
     ONLY Date of Birth and Anniversary Date. Everything else on the profile
     (name, role, email, designation, reporting manager, DOJ, processes ...)
     stays Super Admin-only, and no other field is read from this request.
@@ -2392,7 +2392,7 @@ def _has_extra_state(db: Session):
 def _holder(o) -> str:
     """Who has an escalated order right now."""
     if o.onshore_status in ("with_onshore", "blue", "orange"):
-        return {"onshore": "Onshore", "recon": "Recon", "calling": "Calling"}.get(o.onshore_team or "onshore", "Onshore")
+        return {"onshore": "Escalation", "recon": "Recon", "calling": "Calling"}.get(o.onshore_team or "onshore", "Escalation")
     return "Team Lead"
 
 
@@ -2514,7 +2514,7 @@ def escalation_aging(
                 team = (m.author_role or "onshore").lower()
                 resp.setdefault(team, []).append((m.created_at - pend[m.order_id]).total_seconds() / 3600)
             del pend[m.order_id]
-    teams = [{"team": {"onshore": "Onshore", "recon": "Recon", "calling": "Calling"}.get(t, t.title()), "answers": len(v), "avg_hours": round(sum(v) / len(v), 1), "longest_hours": round(max(v), 1)} for t, v in sorted(resp.items())]
+    teams = [{"team": {"onshore": "Escalation", "recon": "Recon", "calling": "Calling"}.get(t, t.title()), "answers": len(v), "avg_hours": round(sum(v) / len(v), 1), "longest_hours": round(max(v), 1)} for t, v in sorted(resp.items())]
     holders = {}
     for r in open_rows:
         holders[r["holder"]] = holders.get(r["holder"], 0) + 1
@@ -3571,7 +3571,7 @@ def notifications(current_user: models.User = Depends(auth.get_current_user), db
         add("escalation", "Escalations waiting for a Team Lead", len(mine), "Clarification / onshore reply needs your action", "escalations")
         try:
             od = _esc_overdue_rows(db, _esc_open_orders(db, scoped), _esc_rem_settings(db)) if _esc_rem_settings(db)["enabled"] else []
-            add("escalation", "Escalations waiting too long with Onshore / Recon / Calling", len(od), "Past the time limit - send a reminder", "aging")
+            add("escalation", "Escalations waiting too long with Escalation / Recon / Calling", len(od), "Past the time limit - send a reminder", "aging")
         except Exception as e:
             print("[bell] overdue:", e)
         if role == "super_admin" and _sqlite_path() and _list_backups():
@@ -4518,7 +4518,7 @@ def clients_dashboard(process_id: Optional[int] = None, period: str = "month",
 # Escalation reasons report + auto-reminders for teams that are taking too long
 # ---------------------------------------------------------------------------
 ESC_TEAMS = ("onshore", "recon", "calling")
-ESC_TEAM_LABEL = {"onshore": "Onshore", "recon": "Recon", "calling": "Calling"}
+ESC_TEAM_LABEL = {"onshore": "Escalation", "recon": "Recon", "calling": "Calling"}
 
 
 def _client_resolver(db: Session):
@@ -8284,7 +8284,7 @@ def _auto_assign_open_slots(db: Session, process_id: int):
 # ---------------------------------------------------------------------------
 
 def _attach_team_files(db: Session, orders) -> None:
-    """Tags each order with `team_files` (id, file name, who sent it) from its Onshore / Recon / Calling / Team Lead hand-off, so rows can show the links."""
+    """Tags each order with `team_files` (id, file name, who sent it) from its Escalation / Recon / Calling / Team Lead hand-off, so rows can show the links."""
     ids = [o.id for o in orders]
     by_order = {}
     if ids:
@@ -10231,13 +10231,13 @@ def resolve_escalation(
 
 
 # ---------------------------------------------------------------------------
-# Onshore team: escalations a Team Lead couldn't resolve (Patient not found,
+# Escalation team (role/team key: onshore): escalations a Team Lead couldn't resolve (Patient not found,
 # Invoice Creation, Clarification only)
-#   Team Lead  --send-->  Onshore queue (with_onshore)
-#   Onshore    --red-->   back to the Team Lead for review (their comment)
-#   Onshore    --yellow-> needs more information; the Team Lead answers and it
-#                         goes back to Onshore (with_onshore)
-#   Team Lead  --Resolve--> Onshore comment becomes the VENTRA Comment, green
+#   Team Lead  --send-->  Escalation queue (with_onshore)
+#   Escalation --red-->   back to the Team Lead for review (their comment)
+#   Escalation --yellow-> needs more information; the Team Lead answers and it
+#                         goes back to Escalation (with_onshore)
+#   Team Lead  --Resolve--> Escalation comment becomes the VENTRA Comment, green
 # ---------------------------------------------------------------------------
 
 ONSHORE_CATEGORIES = tuple(TEAM_FOR_CATEGORY.keys())
@@ -10400,13 +10400,13 @@ def send_to_onshore(
 ):
     """
     Team Lead couldn't resolve it: move the escalation to the next team's queue —
-    Recon for EOB not found; Onshore for Patient not found, Invoice Creation and Clarification.
+    Recon for EOB not found; Escalation for Patient not found, Invoice Creation and Clarification.
     """
     order = _lead_escalation_order(db, current_user, order_id)
     tr = _track_for(db, order, track)
     team = TEAM_FOR_CATEGORY.get(tr.category)
     if not team:
-        raise HTTPException(status_code=400, detail="Only EOB not found (Recon) and Patient not found, Invoice Creation, Clarification (Onshore) can be sent to another team")
+        raise HTTPException(status_code=400, detail="Only EOB not found (Recon) and Patient not found, Invoice Creation, Clarification (Escalation) can be sent to another team")
     if tr.get("onshore_status") is not None:
         raise HTTPException(status_code=400, detail="This escalation has already been sent to another team")
     blobs = _read_onshore_files(files)
