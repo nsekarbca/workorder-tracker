@@ -712,7 +712,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
       <div id="nav-menu" class="nav-menu" style="display:none;">
         <button class="nav-menu-item" onclick="navTo('home')">🏠 Home</button>
         <button class="nav-menu-item" id="nav-active-btn" onclick="navTo('active')">📋 Active Queue</button>
-        <button class="nav-menu-item" id="nav-onshore-btn" style="display:none;" onclick="navTo('onshore')">📞 Onshore Queue</button>
+        <button class="nav-menu-item" id="nav-onshore-btn" style="display:none;" onclick="navTo('onshore')">📞 Escalation Queue</button>
         <button class="nav-menu-item" id="nav-import-exc-btn" style="display:none;" onclick="navTo('import-exceptions')">⚠️ Import Review Queue</button>
         <button class="nav-menu-item" id="nav-clients-btn" style="display:none;" onclick="navTo('clients')">📇 Clients</button>
         <button class="nav-menu-item" id="nav-audit-btn" style="display:none;" onclick="navTo('audit')">🛡️ Team Lead Change Log</button>
@@ -831,7 +831,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
       <div id="onshore-bar" class="fbar" style="display:none; flex-direction:column; gap:10px; margin-bottom:12px;">
         <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
           <h3 style="margin:0;" id="onshore-title">📞 Escalation Queue</h3>
-          <label id="on-team-label" style="display:none;">Team <select id="on-team" onchange="loadOnshoreQueue()"><option value="">All teams</option><option value="onshore">Onshore</option><option value="recon">Recon</option><option value="calling">Calling</option></select></label>
+          <label id="on-team-label" style="display:none;">Team <select id="on-team" onchange="loadOnshoreQueue()"><option value="">All teams</option><option value="onshore">Escalation</option><option value="recon">Recon</option><option value="calling">Calling</option></select></label>
           <button class="od-tab active" id="on-tab-pending" onclick="onshoreSetTab('pending')">Needs Our Response</button>
           <button class="od-tab" id="on-tab-awaiting" onclick="onshoreSetTab('awaiting')">Submitted / With Team Lead</button>
           <button class="od-tab" id="on-tab-completed" onclick="onshoreSetTab('completed')">Completed</button>
@@ -1307,7 +1307,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
             <option value="admin">Admin</option>
             <option value="manager">Manager</option>
             <option value="quality">Quality</option>
-            <option value="onshore">Onshore</option>
+            <option value="onshore">Escalation</option>
             <option value="recon">Recon</option>
             <option value="calling">Calling</option>
             <option value="super_admin">Super Admin</option>
@@ -1727,9 +1727,9 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
 <script>
 const API = "";
 // Escalation-team constants (declared early: showApp() runs on page load for a restored session)
-const TEAM_QUEUE_LABEL = {onshore: "\uD83D\uDCDE Onshore Queue", recon: "\uD83E\uDDFE Recon Queue", calling: "\u260E\uFE0F Calling Queue"};
+const TEAM_QUEUE_LABEL = {onshore: "\uD83D\uDCDE Escalation Queue", recon: "\uD83E\uDDFE Recon Queue", calling: "\u260E\uFE0F Calling Queue"};
 const TEAM_FOR_CATEGORY = {"Patient not found": "onshore", "Invoice Creation": "onshore", "Clarification": "onshore", "EOB not found": "recon"};
-const TEAM_LABELS = {onshore: "Onshore", recon: "Recon", calling: "Calling"};
+const TEAM_LABELS = {onshore: "Escalation", recon: "Recon", calling: "Calling"};
 let onshoreTab = "pending";
 let onshoreItems = [];
 let token = sessionStorage.getItem("wot_token") || "";
@@ -3796,8 +3796,8 @@ function agOdHtml() {
   const o = agOd; if (!o) return "";
   const S = o.settings, rows = o.rows;
   let h = `<div style="border:1px solid ${rows.length ? "#e6b3ae" : "#cfe3cf"}; background:${rows.length ? "#fdf3f2" : "#f3faf3"}; border-radius:8px; padding:10px 14px; margin:0 0 12px;">
-    <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><h4 style="margin:0;">Waiting too long with Onshore / Recon / Calling (${rows.length})</h4>
-    <span style="color:#667; font-size:12.5px;">Limits: Onshore ${S.onshore} h &middot; Recon ${S.recon} h &middot; Calling ${S.calling} h${S.auto_email ? " &middot; automatic emails ON" : " &middot; automatic emails off"}${S.smtp_configured ? "" : " &middot; email is not configured on this server (flags only)"}</span>
+    <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><h4 style="margin:0;">Waiting too long with Escalation / Recon / Calling (${rows.length})</h4>
+    <span style="color:#667; font-size:12.5px;">Limits: Escalation ${S.onshore} h &middot; Recon ${S.recon} h &middot; Calling ${S.calling} h${S.auto_email ? " &middot; automatic emails ON" : " &middot; automatic emails off"}${S.smtp_configured ? "" : " &middot; email is not configured on this server (flags only)"}</span>
     ${S.can_edit ? '<button class="action-btn" style="background:#888;" onclick="agOdSettings()">Settings</button>' : ""}
     ${rows.length ? '<button class="action-btn" onclick="agOdRemind()">Send reminders now</button>' : ""}</div>`;
   if (rows.length) h += agTable(["Order (EDM)", "Process", "Category", "With", "Waiting (h)", "Limit (h)", "Over by (h)", "Since", "Team Lead", "Last reminder", ""], rows.map(r => `<tr><td>${_esc(r.edm)}</td><td>${_esc(r.process)}</td><td>${_esc(r.category)}</td><td>${_esc(r.team_label)}</td><td style="text-align:right;">${r.waiting_hours}</td><td style="text-align:right;">${r.limit_hours}</td><td style="text-align:right; color:#c62828; font-weight:700;">${r.over_by}</td><td>${r.since}</td><td>${_esc(r.team_lead)}</td><td>${r.reminded_at ? r.reminded_at + " (" + r.reminders_sent + "x)" : "-"}</td><td><button class="action-btn" style="padding:1px 8px;" onclick="agOdRemind([${r.id}])">Remind</button></td></tr>`));
@@ -3814,7 +3814,7 @@ async function agOdRemind(ids) {
 }
 async function agOdSettings() {
   const S = agOd.settings;
-  const v = prompt("Hours before an escalation is flagged: Onshore, Recon, Calling, Repeat-every\n(e.g.  24, 24, 24, 24)", [S.onshore, S.recon, S.calling, S.repeat].join(", "));
+  const v = prompt("Hours before an escalation is flagged: Escalation, Recon, Calling, Repeat-every\n(e.g.  24, 24, 24, 24)", [S.onshore, S.recon, S.calling, S.repeat].join(", "));
   if (v == null) return;
   const [a, b, c, d] = v.split(",").map(x => parseFloat(x));
   const auto = confirm("Send reminder emails automatically (every 15 minutes, working days, not more often than the repeat interval)?\n\nOK = automatic emails ON, Cancel = off (you send them with the button)");
@@ -5355,7 +5355,7 @@ function showApp() {
     document.getElementById("nav-production-btn").style.display = "block";    // Production (all teams, Team Lead-wise, view-only)
     document.getElementById("active-tl-label").style.display = "inline-block";
   } else if (isTeamRole()) {
-    // Onshore / Recon / Calling: only their own escalation queue (all processes, all Team Leads).
+    // Escalation / Recon / Calling: only their own escalation queue (all processes, all Team Leads).
     document.getElementById("nav-active-btn").style.display = "none";
   } else if (role === "quality") {
     // Quality profile: view / export Production data only (all teams, Team Lead-wise).
@@ -7342,7 +7342,7 @@ function renderEscalations(list) {
   let lastGroup = null;
   html += "<table><thead><tr>" + (byTl ? "<th>Team Lead</th>" : "") + (showCat ? "<th>Category</th>" : "");
   cols.forEach(([, label]) => html += `<th>${label}</th>`);
-  html += "<th>Onshore</th>";
+  html += "<th>Escalation</th>";
   html += resolved ? "<th>VENTRA Comment</th><th>Issue Closed Date</th>" : "<th>VENTRA Comment</th><th>Action</th>";
   html += "</tr></thead><tbody>";
   filtered.forEach(o => {
@@ -7357,7 +7357,7 @@ function renderEscalations(list) {
     html += `<td style="white-space:normal;">${onshoreBadge(o)}${teamFilesHTML(o)}</td>`;
     const toTeam = TEAM_FOR_CATEGORY[o.escalation_category];      // onshore | recon | undefined
     const eligible = !!toTeam;
-    const tn = TEAM_LABELS[o.onshore_team] || "Onshore";
+    const tn = TEAM_LABELS[o.onshore_team] || "Escalation";
     if (resolved) {
       html += `<td style="max-width:220px; white-space:normal;">${o.ventra_comment ?? ""}</td>`;
       html += `<td>${fmtD(o.issue_closed_date)}</td>`;
@@ -7381,9 +7381,9 @@ function renderEscalations(list) {
       } else {
         html += `<td style="white-space:normal;"><textarea id="resolve-comment-${rk(o)}" rows="2" style="width:180px; font-family:inherit; padding:4px;"></textarea>` +
           `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for colleague (optional)<br><input type="file" id="res-files-${rk(o)}" multiple style="max-width:190px;"></div>` +
-          (eligible ? `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for ${toTeam === "recon" ? "Recon" : "Onshore"} (optional)<br><input type="file" id="tl-files-${rk(o)}" multiple style="max-width:190px;"></div>` : "") + `</td>`;
+          (eligible ? `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for ${toTeam === "recon" ? "Recon" : "Escalation"} (optional)<br><input type="file" id="tl-files-${rk(o)}" multiple style="max-width:190px;"></div>` : "") + `</td>`;
         html += `<td style="white-space:normal;"><button class="action-btn" onclick="resolveEscalation('${rk(o)}', this)">Resolve</button>` +
-          (eligible ? `<br><button class="action-btn" style="background:#6b4c9a; margin-top:4px;" title="Couldn't resolve it \u2014 move to the next team's queue" onclick="sendToOnshore('${rk(o)}', this)">${toTeam === "recon" ? "\uD83E\uDDFE Send to Recon" : "\uD83D\uDCDE Send to Onshore"}</button>` : "") + `</td>`;
+          (eligible ? `<br><button class="action-btn" style="background:#6b4c9a; margin-top:4px;" title="Couldn't resolve it \u2014 move to the next team's queue" onclick="sendToOnshore('${rk(o)}', this)">${toTeam === "recon" ? "\uD83E\uDDFE Send to Recon" : "\uD83D\uDCDE Send to Escalation"}</button>` : "") + `</td>`;
       }
     } else {
       html += `<td></td><td>\u23f3 Awaiting Team Lead</td>`;
@@ -7420,15 +7420,15 @@ function exportEscalationsCSV() {
 
 
 // ---------------------------------------------------------------------
-// Onshore team. Circles: white = with Onshore, red = Onshore answered (Team
-// Lead review), yellow = Onshore needs more information, green = completed.
+// Escalation team. Circles: white = with Escalation, red = Escalation answered (Team
+// Lead review), yellow = Escalation needs more information, green = completed.
 // ---------------------------------------------------------------------
 // A multi-reason escalation shows one row per reason. rk() is the row's key: "12" for the main reason, "12~Invoice Creation" for an extra one.
 const rk = o => o.track ? o.id + "~" + o.track : String(o.id);
 const splitRk = k => { const t = String(k).split("~"); return [t[0], t.slice(1).join("~")]; };
 const trkQ = t => t ? "?track=" + encodeURIComponent(t) : "";
 function isTeamRole() { return role === "onshore" || role === "recon" || role === "calling"; }
-function teamLabel(o) { return TEAM_LABELS[o.onshore_team] || "Onshore"; }
+function teamLabel(o) { return TEAM_LABELS[o.onshore_team] || "Escalation"; }
 function onshoreCircle(o) {
   const team = teamLabel(o);
   switch (o.onshore_status) {
@@ -7444,7 +7444,7 @@ function onshoreCircle(o) {
 function teamFilesHTML(o) {
   const fs = o.team_files || [];
   if (!fs.length) return "";
-  const who = {recon: "Recon", calling: "Calling", onshore: "Onshore", team_lead: "Team Lead"};
+  const who = {recon: "Recon", calling: "Calling", onshore: "Escalation", team_lead: "Team Lead"};
   return `<div style="font-size:12px; margin-top:3px; white-space:normal;">\uD83D\uDCCE ` + fs.map(a =>
     `<a href="#" title="${_esc((who[a.from_role] || a.from_role || "") + (a.from_name ? " \u00b7 " + a.from_name : ""))}" onclick="viewOnshoreAttachment(${a.id}); return false;">${_esc(a.file_name)}</a>`).join(", ") + `</div>`;
 }
@@ -7506,7 +7506,7 @@ async function loadOnshoreQueue() {
   container.innerHTML = "<p>Loading\u2026</p>";
   const teamSel = document.getElementById("on-team");
   const res = await authFetch("/onshore/queue?tab=" + onshoreTab + (!isTeamRole() && teamSel && teamSel.value ? "&team=" + teamSel.value : "") + (!isTeamRole() && currentProcessId ? "&process_id=" + currentProcessId : ""));
-  if (!res.ok) { container.innerHTML = "<p>Couldn't load the Onshore queue.</p>"; return; }
+  if (!res.ok) { container.innerHTML = "<p>Couldn't load the Escalation queue.</p>"; return; }
   onshoreItems = await res.json();
   renderOnshoreQueue();
 }
@@ -7609,7 +7609,7 @@ async function sendOnshoreInfo(orderId, btn) {
 async function resolveEscalation(orderId, btn) {
   const textarea = document.getElementById(`resolve-comment-${orderId}`);
   const o = currentEscalations.find(x => rk(x) === String(orderId));
-  const fromOnshore = o && o.onshore_status === "red";     // the Onshore comment becomes the VENTRA Comment
+  const fromOnshore = o && o.onshore_status === "red";     // the Escalation comment becomes the VENTRA Comment
   const comment = textarea ? textarea.value.trim() : "";
   if (!comment && !fromOnshore) {
     alert("Enter a VENTRA Comment to resolve this escalation.");
@@ -7949,7 +7949,7 @@ function populateReportingManagerDropdown(selectedName) {
     sel.innerHTML = '<option value="">\u2014 not applicable \u2014</option>'; sel.disabled = true; if (lab) lab.textContent = "Reports to"; const h0 = document.getElementById("nu-rm-hint"); if (h0) h0.textContent = ""; return;
   }
   sel.disabled = false;
-  const src = need || "team_lead";           // Quality / Onshore / Recon / Calling keep the Team Lead list
+  const src = need || "team_lead";           // Quality / Escalation / Recon / Calling keep the Team Lead list
   if (lab) lab.textContent = "Reports to (" + label[src] + ")";
   // Only people of that role who work in the chosen Project / Department / Sub department (a blank on their profile does not exclude them).
   const pj = document.getElementById("nu-project").value, dp = document.getElementById("nu-department").value;
