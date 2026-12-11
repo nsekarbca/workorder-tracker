@@ -10839,6 +10839,25 @@ def _build_esc_fields(category: str, data: dict, order: models.WorkOrder, user: 
     for key in manual_keys:
         if key in (data or {}):
             merged[key] = data[key]
+    # "EOB not found": one escalation can cover more than one check/page, so beyond the
+    # first Page #/Check#/Amount (the manual fields above) it can carry any number of
+    # extra lines, passed through as-is and capped so one order can't carry unbounded data.
+    if category == "EOB not found":
+        raw_lines = (data or {}).get("extra_lines")
+        if isinstance(raw_lines, list) and raw_lines:
+            clean = []
+            for ln in raw_lines[:25]:
+                if not isinstance(ln, dict):
+                    continue
+                row = {
+                    "page_number": str(ln.get("page_number") or "").strip(),
+                    "check_number": str(ln.get("check_number") or "").strip(),
+                    "amount": str(ln.get("amount") or "").strip(),
+                }
+                if row["page_number"] or row["check_number"] or row["amount"]:
+                    clean.append(row)
+            if clean:
+                merged["extra_lines"] = clean
     if "amount" in manual_keys and merged.get("amount") in (None, "") and order.amount is not None:
         merged["amount"] = str(order.amount)      # Amount defaults to the order's own Amount
     if "utility_category" in manual_keys and merged.get("utility_category"):
