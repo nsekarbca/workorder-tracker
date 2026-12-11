@@ -10780,6 +10780,7 @@ ESCALATION_CATEGORY_FIELDS = {
         ("deposit_date", "Deposit Date", "auto:deposit_date"),
         ("page_number", "Page Number", "manual"),
         ("approx_invoice_count", "Approximate Invoice Count#", "manual"),
+        ("amount", "Amount", "manual_currency"),
         ("notes", "Notes", "poster_comment"),
         ("poster_login", "Poster Login", "user"),
     ],
@@ -10789,6 +10790,7 @@ ESCALATION_CATEGORY_FIELDS = {
         ("batch_description", "Batch Description", "auto:description"),
         ("dos", "DOS", "manual_date"),
         ("cb_migration_date", "CB Migration date", "manual_date"),
+        ("amount", "Amount", "manual_currency"),
         ("notes", "Notes", "poster_comment"),
         ("team", "Team", "fixed:EDM"),
         ("poster_login", "Poster Login", "user"),
@@ -10808,6 +10810,29 @@ ESCALATION_CATEGORY_FIELDS = {
         ("notes", "Notes", "poster_comment"),
     ],
 }
+
+# Categories whose own "amount" is a user-entered split of the order's Pending $, rather than
+# a read-only reference value (Need to Delete's "amount" is auto:amount, the order's full
+# Amount, shown for information only - it's deliberately left out of this set). When "EOB not
+# found" is escalated together with one or more of these as "another reason", the amounts
+# across all of them must add up to the order's Pending $ before the detail can be saved.
+ESC_AMOUNT_SPLIT_CATEGORIES = {"EOB not found", "Invoice Creation", "Patient not found"}
+
+
+def _esc_amount_total(category: str, data: dict) -> float:
+    total = 0.0
+    try:
+        if data.get("amount") not in (None, ""):
+            total += float(data["amount"])
+    except (TypeError, ValueError):
+        pass
+    if category == "EOB not found":
+        for ln in (data.get("extra_lines") or []):
+            try:
+                total += float((ln or {}).get("amount") or 0)
+            except (TypeError, ValueError):
+                pass
+    return total
 
 
 def _compute_escalation_auto_fields(category: str, order: models.WorkOrder, current_user: models.User) -> dict:
@@ -10858,8 +10883,8 @@ def _build_esc_fields(category: str, data: dict, order: models.WorkOrder, user: 
                     clean.append(row)
             if clean:
                 merged["extra_lines"] = clean
-    if "amount" in manual_keys and merged.get("amount") in (None, "") and order.amount is not None:
-        merged["amount"] = str(order.amount)      # Amount defaults to the order's own Amount
+    if "amount" in manual_keys and merged.get("amount") in (None, "") and order.pending_amount is not None:
+        merged["amount"] = str(order.pending_amount)      # Amount defaults to the order's own Pending $
     if "utility_category" in manual_keys and merged.get("utility_category"):
         if merged["utility_category"] not in UTILITY_CATEGORY_OPTIONS:
             raise HTTPException(status_code=400, detail=f"utility_category must be one of {UTILITY_CATEGORY_OPTIONS}")
@@ -10931,6 +10956,11 @@ def save_escalation_detail(
         raise HTTPException(status_code=400, detail=f"No detail form defined for escalation category '{category}'")
 
     merged = _build_esc_fields(category, payload.data, order, current_user)
+    if category == "EOB not found":
+        missing = [lbl for key, lbl in (("page_number", "Page #"), ("payer", "Payer"), ("check_number", "Check#"))
+                   if not str(merged.get(key) or "").strip()]
+        if missing:
+            raise HTTPException(status_code=400, detail=f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} required")
     # One escalation can carry more than one reason (e.g. EOB not found AND Invoice Creation). The first is worked now;
     # the others wait in _queue and come up one by one as each is resolved. The escalation closes only after the last.
     queue, seen = [], {category}
@@ -10944,6 +10974,20 @@ def save_escalation_detail(
         queue.append({"category": c2, "data": _build_esc_fields(c2, (ex or {}).get("data") or {}, order, current_user, extra=True)})
     if queue:
         merged["_queue"] = queue
+
+    # When "EOB not found" is in the mix (as the primary category or as one of the "another
+    # reason" extras), every amount-split category's amount - EOB's own first-line + any extra
+    # lines, plus Invoice Creation's/Patient not found's own Amount if they're ticked too - has
+    # to add up to the order's Pending $ before this can be saved.
+    participants = [(category, merged)] + [(q["category"], q["data"]) for q in queue]
+    if order.pending_amount is not None and any(c == "EOB not found" for c, _ in participants):
+        total = sum(_esc_amount_total(c, d) for c, d in participants if c in ESC_AMOUNT_SPLIT_CATEGORIES)
+        target = float(order.pending_amount)
+        if round(total - target, 2) != 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"EOB not found + other reason amounts add up to ${total:,.2f}, but this order's Pending $ is ${target:,.2f}. Adjust the amounts so they match.",
+            )
 
     detail = db.query(models.EscalationDetail).filter(models.EscalationDetail.order_id == order_id).first()
     if not detail:
