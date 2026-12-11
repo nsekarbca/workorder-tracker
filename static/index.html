@@ -771,11 +771,6 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
         <button class="action-btn" id="submit-day-btn" style="display:none; background:var(--green);" onclick="submitEndOfDay()">Submit End of Day</button>
         <button class="action-btn" id="switch-process-btn" style="display:none;" onclick="showProcessSwitcher()">Switch Process</button>
       </div>
-      <div id="hold-summary-bar" style="display:none; margin:0 0 10px; padding:8px 12px; background:#f5f2fc; border:1px solid #d9cdf2; border-radius:8px; font-size:13px; gap:10px; align-items:flex-start; flex-wrap:wrap;">
-        <b style="white-space:nowrap;">Hold files:</b>
-        <span id="hold-sum" style="flex:1; min-width:200px;">Loading&hellip;</span>
-        <button class="action-btn" id="hold-choose-btn" style="display:none; background:#6a4fb3; white-space:nowrap;" onclick="openHoldModal()">Choose divisions</button>
-      </div>
       <div id="production-bar" class="pf-card" style="display:none;">
         <div class="pf-grid">
           <div class="pf-field"><span class="pf-lbl">Date Field</span>
@@ -8570,22 +8565,13 @@ async function loadHealth() {
   box.innerHTML = h;
   hlTimer = setTimeout(() => { if (!document.hidden && document.getElementById("admin-tab-health").style.display !== "none") loadHealth(); }, 30000);
 }
-async function loadHoldSummary() {
-  const el = document.getElementById("hold-sum"); if (!el) return;
-  // The summary bar lives inside the Active Queue toolbar, so it's only ever
-  // visible there (the toolbar itself is hidden on every other screen); gate
-  // it further to Team Lead/Admin/Manager/Super Admin viewing the EDM process.
-  const bar = document.getElementById("hold-summary-bar");
-  const canSeeHold = ["team_lead", "admin", "manager", "super_admin"].includes(role) && isEdmProcess();
-  if (bar) bar.style.display = canSeeHold ? "flex" : "none";
-  const chooseBtn = document.getElementById("hold-choose-btn");
-  if (chooseBtn) chooseBtn.style.display = ["admin", "manager", "super_admin"].includes(role) ? "inline-block" : "none";
-  if (!canSeeHold) return;
-  const r = await authFetch("/orders/edm-hold"); if (!r.ok) return; const d = await r.json();
-  if (!d.items.length) { el.textContent = "No divisions on hold (default " + d.days + " business days when you tick one)"; return; }
-  const nm = {}; (d.known || []).forEach(k => { const t = ((k.division_name || k.division) + (k.division_name && k.division ? " (" + k.division + ")" : "")); [k.division, k.division_name].forEach(x => { if (x) nm[x.trim().toLowerCase().replace(/\s+/g, " ")] = t; }); });
-  const chips = d.items.map(i => `<span style="display:inline-block;background:#fff;border:1px solid #b9a8e6;border-radius:10px;padding:1px 8px;margin:2px 3px 0 0;font-size:12px;">${_esc(nm[i.value.trim().toLowerCase().replace(/\s+/g, " ")] || i.value)} &middot; <b>${i.days}</b> days</span>`).join("");
-  el.innerHTML = `<div>${d.items.length} division(s) on hold. Each is given to a colleague on the business day after its own hold days. Change the days per division in the table below (EDM hold column) or with Choose divisions.</div><div>${chips}</div>`;
+function loadHoldSummary() {
+  // The "On Hold" count now lives as a stat chip in the Active Queue summary
+  // row (aqSummaryHTML/aqUpdateSummary), computed straight from the already-
+  // loaded orders' held_until field, so there's nothing separate to fetch
+  // here. This is kept as a harmless no-op shim for the handful of call
+  // sites elsewhere (e.g. Admin -> Clients tab) that still call it.
+  if (typeof aqUpdateSummary === "function" && document.getElementById("aq-summary")) aqUpdateSummary();
 }
 async function openHoldModal() {
   const r = await authFetch("/orders/edm-hold"); if (!r.ok) { alert(await _errText(r)); return; } const d = await r.json();
@@ -10269,11 +10255,18 @@ function aqSummaryHTML(orders) {
   const sub = aqDaySummary.count || 0;
   const completed = n("Completed") + sub;
   const trans = (orders || []).reduce((a, o) => a + (o.posting_status === "Completed" ? (Number(o.trans_count) || 0) : 0), 0) + (aqDaySummary.trans_count || 0);
-  const chip = (lbl, v, c) => `<div style="background:#fff; border:1px solid #d6dbe6; border-top:3px solid ${c}; border-radius:6px; padding:6px 14px; min-width:110px; text-align:center;"><div style="font-size:20px; font-weight:700; color:${c};">${v}</div><div style="font-size:11px; color:#555; text-transform:uppercase; letter-spacing:.3px;">${lbl}</div></div>`;
+  const chip = (lbl, v, c, extra) => `<div style="background:#fff; border:1px solid #d6dbe6; border-top:3px solid ${c}; border-radius:6px; padding:6px 14px; min-width:110px; text-align:center;"><div style="font-size:20px; font-weight:700; color:${c};">${v}</div><div style="font-size:11px; color:#555; text-transform:uppercase; letter-spacing:.3px;">${lbl}</div>${extra || ""}</div>`;
+  let holdChip = "";
+  if (["team_lead", "admin", "manager", "super_admin"].includes(role) && isEdmProcess()) {
+    const held = (orders || []).filter(o => o.held_until).length;
+    const manage = ["admin", "manager", "super_admin"].includes(role)
+      ? `<div style="font-size:10.5px; margin-top:2px;"><a href="#" onclick="openHoldModal(); return false;">Manage</a></div>` : "";
+    holdChip = chip("On Hold", held, "#8a3fc9", manage);
+  }
   return `<div id="aq-summary" style="display:flex; gap:10px; flex-wrap:wrap; margin:0 0 10px;">` +
     chip("Orders Assigned", (orders || []).length + sub, "#0b2545") + chip("Completed", completed, "#2fa63f") +
     chip("In-Process", n("In-Process"), "#1c7ed6") + chip("Clarification", n("Clarification"), "#d9822b") +
-    chip("Submitted Today", sub, "#5b2a63") + chip("Trans Count", trans, "#1a6b8a") + `</div>` + aqTargetHTML(trans);
+    chip("Submitted Today", sub, "#5b2a63") + chip("Trans Count", trans, "#1a6b8a") + holdChip + `</div>` + aqTargetHTML(trans);
 }
 function aqTargetHTML(trans) {
   if (role !== "colleague") return "";
