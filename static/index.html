@@ -771,6 +771,11 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
         <button class="action-btn" id="submit-day-btn" style="display:none; background:var(--green);" onclick="submitEndOfDay()">Submit End of Day</button>
         <button class="action-btn" id="switch-process-btn" style="display:none;" onclick="showProcessSwitcher()">Switch Process</button>
       </div>
+      <div id="hold-summary-bar" style="display:none; margin:0 0 10px; padding:8px 12px; background:#f5f2fc; border:1px solid #d9cdf2; border-radius:8px; font-size:13px; gap:10px; align-items:flex-start; flex-wrap:wrap;">
+        <b style="white-space:nowrap;">Hold files:</b>
+        <span id="hold-sum" style="flex:1; min-width:200px;">Loading&hellip;</span>
+        <button class="action-btn" id="hold-choose-btn" style="display:none; background:#6a4fb3; white-space:nowrap;" onclick="openHoldModal()">Choose divisions</button>
+      </div>
       <div id="production-bar" class="pf-card" style="display:none;">
         <div class="pf-grid">
           <div class="pf-field"><span class="pf-lbl">Date Field</span>
@@ -1350,6 +1355,10 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
       </div>
       <hr style="margin:20px 0;">
       <h3>Existing Users</h3>
+      <div style="margin:6px 0 10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <input id="user-search" type="text" placeholder="Search name, username, role, project, department, email..." style="min-width:280px; flex:1;" oninput="renderUserList()">
+        <span id="user-search-count" style="font-size:12.5px; color:#667;"></span>
+      </div>
       <div id="user-list"></div>
       </div>
       <div id="admin-tab-processes" class="fbar" style="display:none;">
@@ -1695,6 +1704,13 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
   <div style="background:white; border-radius:8px; padding:20px; width:520px; max-width:92vw; max-height:88vh; overflow-y:auto;">
     <h3 id="ecd-heading" style="margin-top:0;">Escalation Details</h3>
     <div id="ecd-fields" class="form-grid"></div>
+    <div id="ecd-lines-wrap" style="display:none; margin-top:10px; border-top:1px solid #dde; padding-top:8px;">
+      <b>Additional Page # / Check# / Amount lines</b>
+      <div style="font-size:12px; color:#667; margin-bottom:6px;">One EOB can cover more than one check or page &mdash; the fields above are the first line; add a line for each extra one.</div>
+      <div id="ecd-lines"></div>
+      <button type="button" class="action-btn" id="ecd-add-line-btn" style="background:#6a4fb3; margin-top:4px;" onclick="ecdAddLine()">+ Add another line</button>
+      <div id="ecd-lines-total" style="font-size:12.5px; color:#667; margin-top:4px;"></div>
+    </div>
     <div style="margin-top:14px;">
       <button class="action-btn" id="ecd-save-btn" onclick="saveEscalationCategoryDetail()">Save</button>
       <button class="action-btn" style="background:#888;" onclick="closeEscalationCategoryModal()">Cancel</button>
@@ -7248,13 +7264,21 @@ function _escalationDetailSummaryHTML(o) {
   const dd = (o.escalation_detail && o.escalation_detail.data) || {};
   const done = (dd._done || []).filter(d => d.category !== o.escalation_category).map(d => `<div style="color:#2e7d32;">&#10003; ${_esc(d.category)} resolved</div>`).join("");
   const waiting = (dd._queue || []).filter(q => q.category !== o.escalation_category).map(q => `<div style="color:#6a4fb3;">&#8801; Also open: ${_esc(q.category)}</div>`).join("");
-  const extra = done || waiting ? `<div style="margin-top:4px; font-size:12px;">${done}${waiting}</div>` : "";
+  // "EOB not found" extra Page #/Check#/Amount lines beyond the first
+  const lines = (o.escalation_category === "EOB not found" && Array.isArray(dd.extra_lines)) ? dd.extra_lines : [];
+  const linesHTML = lines.length ? `<div style="margin-top:4px; font-size:12.5px;"><b>Additional lines:</b>` +
+    lines.map((ln, i) => `<div>&nbsp;&nbsp;${i + 2}. Page ${_esc(ln.page_number || "-")} &middot; Check ${_esc(ln.check_number || "-")} &middot; ${ln.amount !== "" && ln.amount != null && !isNaN(parseFloat(ln.amount)) ? formatCurrency(ln.amount) : "-"}</div>`).join("") +
+    `</div>` : "";
+  const extra = done || waiting || linesHTML ? `<div style="margin-top:4px; font-size:12px;">${linesHTML}${done}${waiting}</div>` : "";
   if (!pairs.length) return "<span style=\"color:#999;\">—</span>" + extra;
   return pairs.map(([label, v]) => `<div><b>${label}:</b> ${v}</div>`).join("") + extra;
 }
 
 function _escalationSearchText(o) {
-  return _escalationDetailPairs(o).map(([, v]) => v ?? "").join(" ").toLowerCase();
+  const dd = (o.escalation_detail && o.escalation_detail.data) || {};
+  const lines = (o.escalation_category === "EOB not found" && Array.isArray(dd.extra_lines)) ? dd.extra_lines : [];
+  const lineText = lines.map(ln => [ln.page_number, ln.check_number, ln.amount].filter(v => v != null && v !== "").join(" ")).join(" ");
+  return (_escalationDetailPairs(o).map(([, v]) => v ?? "").join(" ") + " " + lineText).toLowerCase();
 }
 
 let escalationFilters = { category: "", escalationType: "", search: "", dateFrom: "", dateTo: "" };
@@ -7765,8 +7789,26 @@ async function loadUserList() {
   const res = await authFetch("/users");
   if (!res.ok) return;
   allUsers = await res.json();
+  renderUserList();
+}
+function renderUserList() {
+  const box = document.getElementById("user-list"); if (!box) return;
+  const qEl = document.getElementById("user-search");
+  const q = (qEl ? qEl.value : "").trim().toLowerCase();
+  const matches = u => {
+    if (!q) return true;
+    const hay = [u.full_name, u.username, u.role, u.reporting_manager, u.project, u.department, u.sub_department, u.email, u.employment_status, (u.processes || []).map(p => p.name).join(" ")]
+      .filter(Boolean).join(" ").toLowerCase();
+    return hay.includes(q);
+  };
+  const rows = allUsers.filter(matches);
+  const countEl = document.getElementById("user-search-count");
+  if (countEl) countEl.textContent = q ? `${rows.length} of ${allUsers.length} user${allUsers.length === 1 ? "" : "s"}` : `${allUsers.length} user${allUsers.length === 1 ? "" : "s"}`;
   let html = '<div class="od-scroll"><table><thead><tr><th>Full Name</th><th>Username</th><th>Role</th><th>Reports to</th><th>Project</th><th>Department</th><th>Sub department</th><th>Email</th><th>Status</th><th>Processes</th><th>Action</th></tr></thead><tbody>';
-  allUsers.forEach(u => {
+  if (!rows.length) {
+    html += `<tr><td colspan="11" style="text-align:center; color:#888;">${allUsers.length ? "No users match that search." : "No users yet."}</td></tr>`;
+  }
+  rows.forEach(u => {
     html += `<tr><td>${u.full_name}</td><td>${u.username}</td><td>${u.role}</td><td>${_esc(u.reporting_manager || "")}</td><td>${_esc(u.project || "")}</td><td>${_esc(u.department || "")}</td><td>${_esc(u.sub_department || "")}</td><td>${u.email || ""}</td><td>${u.employment_status}</td><td>${u.processes.map(p=>p.name).join(", ")}</td>`;
     html += `<td>
       <button class="action-btn" onclick="editUser(${u.id})">Edit</button>
@@ -7774,7 +7816,7 @@ async function loadUserList() {
     </td></tr>`;
   });
   html += "</tbody></table></div>";
-  document.getElementById("user-list").innerHTML = html;
+  box.innerHTML = html;
 }
 
 // ---- Admin > Organisation: Projects, Departments, Sub departments ----
@@ -8530,6 +8572,15 @@ async function loadHealth() {
 }
 async function loadHoldSummary() {
   const el = document.getElementById("hold-sum"); if (!el) return;
+  // The summary bar lives inside the Active Queue toolbar, so it's only ever
+  // visible there (the toolbar itself is hidden on every other screen); gate
+  // it further to Team Lead/Admin/Manager/Super Admin viewing the EDM process.
+  const bar = document.getElementById("hold-summary-bar");
+  const canSeeHold = ["team_lead", "admin", "manager", "super_admin"].includes(role) && isEdmProcess();
+  if (bar) bar.style.display = canSeeHold ? "flex" : "none";
+  const chooseBtn = document.getElementById("hold-choose-btn");
+  if (chooseBtn) chooseBtn.style.display = ["admin", "manager", "super_admin"].includes(role) ? "inline-block" : "none";
+  if (!canSeeHold) return;
   const r = await authFetch("/orders/edm-hold"); if (!r.ok) return; const d = await r.json();
   if (!d.items.length) { el.textContent = "No divisions on hold (default " + d.days + " business days when you tick one)"; return; }
   const nm = {}; (d.known || []).forEach(k => { const t = ((k.division_name || k.division) + (k.division_name && k.division ? " (" + k.division + ")" : "")); [k.division, k.division_name].forEach(x => { if (x) nm[x.trim().toLowerCase().replace(/\s+/g, " ")] = t; }); });
@@ -8752,6 +8803,7 @@ function showActiveView() {
   document.getElementById("dashboard-panel").style.display = "none";
   document.getElementById("under-construction-banner").style.display = "none";
   loadOrders();
+  if (typeof loadHoldSummary === "function") loadHoldSummary();
 }
 
 function onDateFieldChange() {
@@ -10677,7 +10729,7 @@ async function openEscalationCategoryModal(orderId, category) {
       html += `<label>${label} <input type="date" id="ecd-field-${key}" data-key="${key}" ${isLocked ? "disabled" : ""}></label>`;
     } else if (kind === "manual_currency") {
       const prefill = (key === "amount" && order.amount !== null && order.amount !== undefined) ? formatCurrency(order.amount) : "";
-      html += `<label>${label} <input id="ecd-field-${key}" data-key="${key}" inputmode="decimal" placeholder="$0.00" value="${prefill}" ${isLocked ? "disabled" : ""}></label>`;
+      html += `<label>${label} <input id="ecd-field-${key}" data-key="${key}" inputmode="decimal" placeholder="$0.00" value="${prefill}" onchange="if (typeof ecdLinesTotal === \'function\') ecdLinesTotal();" ${isLocked ? "disabled" : ""}></label>`;
     } else if (kind === "manual_select") {
       html += `<label>${label} <select id="ecd-field-${key}" data-key="${key}" ${isLocked ? "disabled" : ""}><option value="">—</option>`;
       UTILITY_CATEGORY_OPTIONS.forEach(opt => html += `<option value="${opt}">${opt}</option>`);
@@ -10706,6 +10758,17 @@ async function openEscalationCategoryModal(orderId, category) {
   escalationDetailOthers = others;
   document.getElementById("ecd-save-btn").style.display = isLocked ? "none" : "inline-block";
 
+  // "EOB not found" can cover more than one check/page in a single escalation — an open-ended
+  // list of extra Page #/Check#/Amount lines, beyond the first line captured in the fields above.
+  const linesWrap = document.getElementById("ecd-lines-wrap");
+  const isEob = category === "EOB not found";
+  linesWrap.style.display = isEob ? "" : "none";
+  if (isEob) {
+    document.getElementById("ecd-lines").innerHTML = "";
+    document.getElementById("ecd-add-line-btn").style.display = isLocked ? "none" : "inline-block";
+    escalationLineLocked = isLocked;
+  }
+
   // Load any previously-saved manual values for this order/category.
   const res = await authFetch(`/orders/${orderId}/escalation-detail`);
   if (res.ok) {
@@ -10722,8 +10785,10 @@ async function openEscalationCategoryModal(orderId, category) {
           if (el && detail.data && detail.data[key] != null && detail.data[key] !== "") el.value = (kind === "manual_currency" && detail.data[key] !== "" && !isNaN(parseFloat(detail.data[key]))) ? formatCurrency(detail.data[key]) : detail.data[key];
         }
       });
+      if (category === "EOB not found") (detail.data && detail.data.extra_lines || []).forEach(ln => ecdAddLine(ln));
     }
   }
+  if (category === "EOB not found") ecdLinesTotal();
 
   document.getElementById("escalation-category-modal").style.display = "flex";
 }
@@ -10732,6 +10797,40 @@ function closeEscalationCategoryModal() {
   document.getElementById("escalation-category-modal").style.display = "none";
   escalationDetailOrderId = null;
   escalationDetailCategory = null;
+}
+
+let escalationLineLocked = false;
+function ecdAddLine(prefill) {
+  prefill = prefill || {};
+  const wrap = document.getElementById("ecd-lines");
+  const i = wrap.children.length;
+  const row = document.createElement("div");
+  row.className = "ecd-line-row";
+  row.style.cssText = "display:flex; gap:6px; align-items:center; margin-bottom:4px;";
+  const dis = escalationLineLocked ? "disabled" : "";
+  row.innerHTML = `<span style="font-size:12px; color:#888; width:14px;">${i + 2}.</span>
+    <input placeholder="Page #" class="ecd-line-page" value="${_esc(prefill.page_number || "")}" style="flex:1;" ${dis}>
+    <input placeholder="Check#" class="ecd-line-check" value="${_esc(prefill.check_number || "")}" style="flex:1;" ${dis}>
+    <input placeholder="$0.00" inputmode="decimal" class="ecd-line-amount" value="${prefill.amount ? formatCurrency(prefill.amount) : ""}" style="flex:1;" onchange="ecdLinesTotal()" ${dis}>
+    ${escalationLineLocked ? "" : `<button type="button" class="action-btn" style="background:#888; padding:2px 8px;" onclick="this.closest('.ecd-line-row').remove(); ecdLinesTotal();">✕</button>`}`;
+  wrap.appendChild(row);
+  ecdLinesTotal();
+}
+function ecdCollectLines() {
+  return [...document.querySelectorAll("#ecd-lines .ecd-line-row")].map(row => ({
+    page_number: row.querySelector(".ecd-line-page").value.trim(),
+    check_number: row.querySelector(".ecd-line-check").value.trim(),
+    amount: row.querySelector(".ecd-line-amount").value ? parseCurrency(row.querySelector(".ecd-line-amount").value) : "",
+  })).filter(ln => ln.page_number || ln.check_number || ln.amount !== "");
+}
+function ecdLinesTotal() {
+  const el = document.getElementById("ecd-lines-total"); if (!el) return;
+  const lines = ecdCollectLines();
+  if (!lines.length) { el.textContent = ""; return; }
+  const firstAmt = document.getElementById("ecd-field-amount");
+  const first = firstAmt && firstAmt.value ? (parseFloat(parseCurrency(firstAmt.value)) || 0) : 0;
+  const total = lines.reduce((t, ln) => t + (parseFloat(ln.amount) || 0), first || 0);
+  el.textContent = `${lines.length} additional line${lines.length === 1 ? "" : "s"} · total (incl. first line): ${formatCurrency(total)}`;
 }
 
 async function saveEscalationCategoryDetail() {
@@ -10757,6 +10856,10 @@ async function saveEscalationCategoryDetail() {
     });
     extras.push({category: c, data: d2});
   });
+  if (escalationDetailCategory === "EOB not found") {
+    const lines = ecdCollectLines();
+    if (lines.length) data.extra_lines = lines;
+  }
   const res = await authFetch(`/orders/${escalationDetailOrderId}/escalation-detail`, {
     method: "PUT",
     headers: {"Content-Type": "application/json"},
