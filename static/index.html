@@ -648,6 +648,9 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
   <input id="login-username" autocomplete="username" oninput="document.getElementById('error-msg').textContent=''">
   <label>Password</label>
   <input id="login-password" type="password" autocomplete="current-password" oninput="document.getElementById('error-msg').textContent=''">
+  <label style="display:flex; align-items:center; gap:6px; font-weight:400; font-size:13px; margin:6px 0 0;">
+    <input type="checkbox" id="login-remember" style="width:auto;"> Remember my username and password on this device
+  </label>
     <div id="error-msg"></div>
   <button id="login-btn" onclick="login()">Log In</button>
   <div id="login-process-step" style="display:none;">
@@ -5089,9 +5092,27 @@ async function submitResetWithToken() {
   }
 })();
 
+// "Remember me" stores the username/password in this browser's own localStorage (never sent
+// anywhere but back into these two boxes), so it only ever helps on this one device and is
+// gone the moment someone unchecks the box and logs in again, or clears their browser data.
+const REMEMBER_KEY = "wot_remembered_login";
+(function prefillRememberedLogin() {
+  document.addEventListener("DOMContentLoaded", () => {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(REMEMBER_KEY) || "null"); } catch (_) { saved = null; }
+    if (saved && saved.username) {
+      const u = document.getElementById("login-username"), p = document.getElementById("login-password"), r = document.getElementById("login-remember");
+      if (u) u.value = saved.username;
+      if (p && saved.password) p.value = saved.password;
+      if (r) r.checked = true;
+    }
+  });
+})();
+
 async function login() {
   const username = document.getElementById("login-username").value;
   const password = document.getElementById("login-password").value;
+  const remember = document.getElementById("login-remember") && document.getElementById("login-remember").checked;
   const body = new URLSearchParams({username, password});
   const res = await fetch(API + "/auth/login", {method:"POST", body});
   if (!res.ok) {
@@ -5103,6 +5124,11 @@ async function login() {
     document.getElementById("login-username").focus();
     return;
   }
+  // Save or clear the remembered login on this device, before the password box is wiped below.
+  try {
+    if (remember) localStorage.setItem(REMEMBER_KEY, JSON.stringify({username, password}));
+    else localStorage.removeItem(REMEMBER_KEY);
+  } catch (_) { /* localStorage unavailable (e.g. private browsing) - just skip remembering */ }
   document.getElementById("login-password").value = "";      // never leave the password sitting in the box
   document.getElementById("error-msg").textContent = "";
   const data = await res.json();
