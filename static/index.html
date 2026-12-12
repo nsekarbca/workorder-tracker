@@ -1721,7 +1721,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
     <h3 id="ecd-heading" style="margin-top:0;">Escalation Details</h3>
     <div id="ecd-fields" class="form-grid"></div>
     <div id="ecd-lines-wrap" style="display:none; margin-top:10px; border-top:1px solid #dde; padding-top:8px;">
-      <b>Additional Page # / Check# / Amount lines</b>
+      <b>Additional Page # / Payer / Check# / Amount lines</b>
       <div style="font-size:12px; color:#667; margin-bottom:6px;">One EOB can cover more than one check or page &mdash; the fields above are the first line; add a line for each extra one.</div>
       <div id="ecd-lines"></div>
       <button type="button" class="action-btn" id="ecd-add-line-btn" style="background:#6a4fb3; margin-top:4px;" onclick="ecdAddLine()">+ Add another line</button>
@@ -7471,7 +7471,7 @@ function _detailFieldLines(o, key) {
   const first = (v === null || v === undefined || v === "") ? "" :
     ((key === "amount" && !isNaN(parseFloat(v))) ? formatCurrency(v) : fmtD(v));
   const out = first ? [first] : [];
-  if (o.escalation_category === "EOB not found" && ["page_number", "check_number", "amount"].includes(key) && Array.isArray(dd.extra_lines)) {
+  if (o.escalation_category === "EOB not found" && ["page_number", "payer", "check_number", "amount"].includes(key) && Array.isArray(dd.extra_lines)) {
     dd.extra_lines.forEach(ln => {
       const lv = ln && ln[key];
       if (lv === null || lv === undefined || lv === "") return;
@@ -7500,7 +7500,7 @@ function _escalationDetailSummaryHTML(o) {
   // "EOB not found" extra Page #/Check#/Amount lines beyond the first
   const lines = (o.escalation_category === "EOB not found" && Array.isArray(dd.extra_lines)) ? dd.extra_lines : [];
   const linesHTML = lines.length ? `<div style="margin-top:4px; font-size:12.5px;"><b>Additional lines:</b>` +
-    lines.map((ln, i) => `<div>&nbsp;&nbsp;${i + 2}. Page ${_esc(ln.page_number || "-")} &middot; Check ${_esc(ln.check_number || "-")} &middot; ${ln.amount !== "" && ln.amount != null && !isNaN(parseFloat(ln.amount)) ? formatCurrency(ln.amount) : "-"}</div>`).join("") +
+    lines.map((ln, i) => `<div>&nbsp;&nbsp;${i + 2}. Page ${_esc(ln.page_number || "-")} &middot; Payer ${_esc(ln.payer || "-")} &middot; Check ${_esc(ln.check_number || "-")} &middot; ${ln.amount !== "" && ln.amount != null && !isNaN(parseFloat(ln.amount)) ? formatCurrency(ln.amount) : "-"}</div>`).join("") +
     `</div>` : "";
   const extra = done || waiting || linesHTML ? `<div style="margin-top:4px; font-size:12px;">${linesHTML}${done}${waiting}</div>` : "";
   if (!pairs.length) return "<span style=\"color:#999;\">—</span>" + extra;
@@ -7510,7 +7510,7 @@ function _escalationDetailSummaryHTML(o) {
 function _escalationSearchText(o) {
   const dd = (o.escalation_detail && o.escalation_detail.data) || {};
   const lines = (o.escalation_category === "EOB not found" && Array.isArray(dd.extra_lines)) ? dd.extra_lines : [];
-  const lineText = lines.map(ln => [ln.page_number, ln.check_number, ln.amount].filter(v => v != null && v !== "").join(" ")).join(" ");
+  const lineText = lines.map(ln => [ln.page_number, ln.payer, ln.check_number, ln.amount].filter(v => v != null && v !== "").join(" ")).join(" ");
   return (_escalationDetailPairs(o).map(([, v]) => v ?? "").join(" ") + " " + lineText).toLowerCase();
 }
 
@@ -10965,8 +10965,12 @@ async function openEscalationCategoryModal(orderId, category) {
       html += `<label>${lbl} <input type="date" id="ecd-field-${key}" data-key="${key}" ${req ? 'data-required="1"' : ""} ${isLocked ? "disabled" : ""}></label>`;
     } else if (kind === "manual_currency") {
       // Amount defaults from the order's Pending $ (not its overall Amount), since that's the
-      // portion of this order still awaiting posting that the EOB is actually about.
-      const amtSource = (key === "amount" && order.pending_amount !== null && order.pending_amount !== undefined) ? order.pending_amount : null;
+      // portion of this order still awaiting posting that the EOB is actually about. Computed
+      // live (via livePending), not the order's stored pending_amount, because the colleague
+      // very often picks the escalation category - which opens this popup - before ever saving
+      // the row's own Posted $ edits, so the stored value can still be stale at this point.
+      const livePend = livePending(order, draft);
+      const amtSource = (key === "amount" && livePend !== null && livePend !== undefined) ? livePend : null;
       const prefill = amtSource !== null ? formatCurrency(amtSource) : "";
       html += `<label>${lbl} <input id="ecd-field-${key}" data-key="${key}" inputmode="decimal" placeholder="$0.00" value="${prefill}" onchange="if (typeof ecdLinesTotal === \'function\') ecdLinesTotal();" ${isLocked ? "disabled" : ""}></label>`;
     } else if (kind === "manual_select") {
@@ -10994,7 +10998,7 @@ async function openEscalationCategoryModal(orderId, category) {
         if (kind === "poster_comment") return `<label style="grid-column:1/-1;">${label} for ${_esc(c)} <textarea id="ecx-${i}-${key}" rows="2" style="width:100%;" placeholder="Poster Comment for this reason only" ${dis}></textarea></label>`;
         if (kind === "manual_date") return `<label>${label} <input type="date" id="ecx-${i}-${key}" ${dis}></label>`;
         if (kind === "manual_select") return `<label>${label} <select id="ecx-${i}-${key}" ${dis}><option value="">—</option>${UTILITY_CATEGORY_OPTIONS.map(o2 => `<option value="${o2}">${o2}</option>`).join("")}</select></label>`;
-        if (kind === "manual_currency") return `<label>${label} <input id="ecx-${i}-${key}" inputmode="decimal" placeholder="$0.00" value="${(key === "amount" && order.pending_amount != null) ? formatCurrency(order.pending_amount) : ""}" onchange="if (typeof ecdLinesTotal === 'function') ecdLinesTotal();" ${dis}></label>`;
+        if (kind === "manual_currency") return `<label>${label} <input id="ecx-${i}-${key}" inputmode="decimal" placeholder="$0.00" value="${(key === "amount" && livePending(order, draft) != null) ? formatCurrency(livePending(order, draft)) : ""}" onchange="if (typeof ecdLinesTotal === 'function') ecdLinesTotal();" ${dis}></label>`;
         return `<label>${label} <input id="ecx-${i}-${key}" ${dis}></label>`;
       }).join("") + `</div>`).join("") + `</div>`;
   document.getElementById("ecd-other-reasons").innerHTML = otherHtml;
@@ -11052,6 +11056,7 @@ function ecdAddLine(prefill) {
   const dis = escalationLineLocked ? "disabled" : "";
   row.innerHTML = `<span style="font-size:12px; color:#888; width:14px;">${i + 2}.</span>
     <input placeholder="Page #" class="ecd-line-page" value="${_esc(prefill.page_number || "")}" style="flex:1;" ${dis}>
+    <input placeholder="Payer" class="ecd-line-payer" value="${_esc(prefill.payer || "")}" style="flex:1;" ${dis}>
     <input placeholder="Check#" class="ecd-line-check" value="${_esc(prefill.check_number || "")}" style="flex:1;" ${dis}>
     <input placeholder="$0.00" inputmode="decimal" class="ecd-line-amount" value="${prefill.amount ? formatCurrency(prefill.amount) : ""}" style="flex:1;" onchange="ecdLinesTotal()" ${dis}>
     ${escalationLineLocked ? "" : `<button type="button" class="action-btn" style="background:#888; padding:2px 8px;" onclick="this.closest('.ecd-line-row').remove(); ecdLinesTotal();">✕</button>`}`;
@@ -11061,9 +11066,10 @@ function ecdAddLine(prefill) {
 function ecdCollectLines() {
   return [...document.querySelectorAll("#ecd-lines .ecd-line-row")].map(row => ({
     page_number: row.querySelector(".ecd-line-page").value.trim(),
+    payer: row.querySelector(".ecd-line-payer").value.trim(),
     check_number: row.querySelector(".ecd-line-check").value.trim(),
     amount: row.querySelector(".ecd-line-amount").value ? parseCurrency(row.querySelector(".ecd-line-amount").value) : "",
-  })).filter(ln => ln.page_number || ln.check_number || ln.amount !== "");
+  })).filter(ln => ln.page_number || ln.payer || ln.check_number || ln.amount !== "");
 }
 // Running total for "EOB not found": its own first-line Amount + every additional line, plus
 // the Amount of any ticked "another reason" that also splits the Pending $ (Invoice Creation,
@@ -11072,6 +11078,7 @@ function ecdCollectLines() {
 function ecdLinesTotal() {
   const el = document.getElementById("ecd-lines-total"); if (!el) return;
   const order = currentOrders.find(o => o.id === escalationDetailOrderId);
+  const draft = drafts[escalationDetailOrderId] || {};
   const lines = escalationDetailCategory === "EOB not found" ? ecdCollectLines() : [];
   let total = 0;
   if (ESC_AMOUNT_SPLIT_CATEGORIES.has(escalationDetailCategory)) {
@@ -11093,8 +11100,9 @@ function ecdLinesTotal() {
   if (escalationDetailCategory === "EOB not found" && lines.length) {
     bits.push(`${lines.length} additional line${lines.length === 1 ? "" : "s"}`);
   }
-  if (eobInvolved && order && order.pending_amount !== null && order.pending_amount !== undefined) {
-    const target = parseFloat(order.pending_amount) || 0;
+  const livePend = order ? livePending(order, draft) : null;
+  if (eobInvolved && order && livePend !== null && livePend !== undefined) {
+    const target = parseFloat(livePend) || 0;
     const diff = Math.round((total - target) * 100) / 100;
     if (diff === 0) {
       bits.push(`total <b style="color:#2fa63f;">${formatCurrency(total)}</b> &mdash; matches this order's Pending $ &#10003;`);
@@ -11149,10 +11157,18 @@ async function saveEscalationCategoryDetail() {
     const lines = ecdCollectLines();
     if (lines.length) data.extra_lines = lines;
   }
+  // The row's own Posted $ edits are very often still an unsaved draft at this point (the
+  // colleague picks the escalation category, which opens this popup, before ever clicking the
+  // row's own Save) - send them along so the server's EOB-total check matches against the same
+  // live Pending $ this popup showed, not a possibly-stale stored value.
+  const liveDraft = drafts[escalationDetailOrderId] || {};
+  const body = {category: escalationDetailCategory, data, extras};
+  if (liveDraft.posted_amount !== undefined) body.live_posted_amount = parseCurrency(liveDraft.posted_amount);
+  if (liveDraft.posted_835_amount !== undefined) body.live_posted_835_amount = parseCurrency(liveDraft.posted_835_amount);
   const res = await authFetch(`/orders/${escalationDetailOrderId}/escalation-detail`, {
     method: "PUT",
     headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({category: escalationDetailCategory, data, extras})
+    body: JSON.stringify(body)
   });
   if (!res.ok) {
     alert("Couldn't save escalation details: " + (await res.text()));
