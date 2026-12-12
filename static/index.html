@@ -61,6 +61,8 @@
   #login-screen h2, #change-password-screen h2, #process-select-screen h2, #forgot-screen h2, #reset-token-screen h2 { margin-top: 0; color: var(--navy); }
   #login-screen input, #login-screen select, #change-password-screen input, #forgot-screen input, #reset-token-screen input { width: 100%; padding: 8px; margin: 6px 0 14px; border: 1px solid #ccc; border-radius: 4px; }
   #login-screen button, #change-password-screen button, #forgot-screen button, #reset-token-screen button, .action-btn { background: var(--navy); color: white; border: none; padding: 9px 16px; border-radius: 4px; cursor: pointer; font-size: 13px; }
+  kbd { background:#eee; border:1px solid #ccc; border-bottom-width:2px; border-radius:4px; padding:1px 7px; font-family:inherit; font-size:12px; font-weight:700; color:#333; }
+  .shortcut-nav-badge { display:inline-block; background:#c62828; color:#fff; font-size:10px; font-weight:700; border-radius:9px; min-width:15px; height:15px; line-height:15px; text-align:center; padding:0 3px; margin-left:6px; vertical-align:middle; }
   #login-screen button:hover, #change-password-screen button:hover, #forgot-screen button:hover, #reset-token-screen button:hover, .action-btn:hover { opacity: .88; }
   #forgot-link, #forgot-back-link { display: block; margin-top: 4px; font-size: 12px; color: var(--accent); cursor: pointer; text-decoration: underline; }
   #forgot-screen label { display: block; font-size: 13px; margin-top: 6px; }
@@ -713,7 +715,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
         <span class="app-title home-link" title="Go to Home" onclick="navTo('home')">WorkFlow <em>Hub</em></span>
       </div>
       <div id="nav-menu" class="nav-menu" style="display:none;">
-        <button class="nav-menu-item" onclick="navTo('home')">🏠 Home</button>
+        <button class="nav-menu-item" id="nav-home-btn" onclick="navTo('home')">🏠 Home</button>
         <button class="nav-menu-item" id="nav-active-btn" onclick="navTo('active')">📋 Active Queue</button>
         <button class="nav-menu-item" id="nav-onshore-btn" style="display:none;" onclick="navTo('onshore')">📞 Escalation Queue</button>
         <button class="nav-menu-item" id="nav-import-exc-btn" style="display:none;" onclick="navTo('import-exceptions')">⚠️ Import Review Queue</button>
@@ -745,6 +747,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
         <span id="process-badge" class="process-badge" style="display:none;"></span>
         <select id="header-process-select" class="process-badge-select" style="display:none;" title="Select process" onchange="homeProcessChanged()"></select>
         <span id="whoami" class="badge"></span>
+        <button class="profile-pill logout-pill" id="shortcuts-btn" title="Keyboard shortcuts (?)" onclick="showShortcutsHelp()"><span class="pp-avatar" style="font-size:14px;">&#8963;</span></button>
         <button class="profile-pill logout-pill" id="bell-btn" title="Notifications" onclick="toggleBell(event)" style="position:relative;"><span class="pp-avatar" style="font-size:15px;">&#128276;</span><span id="bell-count" style="display:none; position:absolute; top:-5px; right:-5px; background:#c62828; color:#fff; border-radius:10px; font-size:11px; font-weight:700; min-width:18px; padding:1px 4px; text-align:center;"></span></button>
         <button class="profile-pill logout-pill" id="break-btn" style="display:none;" title="Take a break - locks your screen until you resume" onclick="startManualBreak()"><span class="pp-avatar">&#9749;</span><span>Take a Break</span></button>
         <button class="profile-pill logout-pill" id="admin-btn" style="display:none;" title="Admin" onclick="showAdminView()"><span class="pp-avatar"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M18.5 5.5l-1.9 1.9M7.4 16.6l-1.9 1.9"/></svg></span><span>Admin</span></button>
@@ -1632,6 +1635,21 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
   </div>
 </div>
 
+<div id="shortcuts-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:9500; align-items:center; justify-content:center;">
+  <div style="background:white; border-radius:8px; padding:20px 22px; width:480px; max-width:92vw; max-height:85vh; overflow-y:auto;">
+    <h3 style="margin-top:0;">&#8963; Keyboard Shortcuts</h3>
+    <table style="width:100%; border-collapse:collapse; font-size:13.5px;">
+      <tr><td style="padding:4px 8px 4px 0; white-space:nowrap;"><kbd>?</kbd></td><td style="padding:4px 0; color:#555;">Show this help</td></tr>
+      <tr><td style="padding:4px 8px 4px 0; white-space:nowrap;"><kbd>Esc</kbd></td><td style="padding:4px 0; color:#555;">Close the open dialog / cancel</td></tr>
+      <tr><td style="padding:4px 8px 4px 0; white-space:nowrap;"><kbd>Enter</kbd></td><td style="padding:4px 0; color:#555;">Save, inside an open dialog (not while typing in a notes box)</td></tr>
+      <tr><td style="padding:4px 8px 4px 0; white-space:nowrap;"><kbd>/</kbd></td><td style="padding:4px 0; color:#555;">Jump to the Search box on the current screen</td></tr>
+      <tr><td style="padding:4px 8px 4px 0; white-space:nowrap;"><kbd>g</kbd></td><td style="padding:4px 0; color:#555;">Quick nav &mdash; press <kbd>g</kbd>, then the number shown next to a menu item</td></tr>
+    </table>
+    <div id="shortcuts-nav-list" style="margin-top:10px; font-size:13px; color:#555;"></div>
+    <div style="margin-top:14px; text-align:right;"><button class="action-btn" style="background:#888;" onclick="document.getElementById('shortcuts-modal').style.display='none';">Close</button></div>
+  </div>
+</div>
+
 <div id="tp-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:100; align-items:center; justify-content:center;">
   <div style="background:white; border-radius:8px; padding:20px; width:980px; max-width:96vw; max-height:90vh; overflow-y:auto;">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -1745,6 +1763,175 @@ const API = "";
 const TEAM_QUEUE_LABEL = {onshore: "\uD83D\uDCDE Escalation Queue", recon: "\uD83E\uDDFE Recon Queue", calling: "\u260E\uFE0F Calling Queue"};
 const TEAM_FOR_CATEGORY = {"Patient not found": "onshore", "Invoice Creation": "onshore", "Clarification": "onshore", "EOB not found": "recon"};
 const TEAM_LABELS = {onshore: "Escalation", recon: "Recon", calling: "Calling"};
+
+// ---------------------------------------------------------------------------
+// Keyboard shortcuts (global). Works screen-wide:
+//   ?          show the shortcuts help
+//   Esc        close the open dialog / cancel
+//   Enter      Save, inside an open dialog (not while typing in a <textarea>)
+//   /          jump to the Search box on the current screen
+//   g, then N  quick nav - press g, then the number shown next to a menu item
+// Deliberately does nothing while the focus is in a text box/select/textarea,
+// except Esc and Enter (so typing is never interrupted) and except the dialog
+// Esc/Enter handling, which looks at the open dialog rather than the key context.
+let _scGPending = false, _scGTimer = null, _scNavMenuAutoOpened = false;
+
+// Nav items are only "visible" (offsetParent !== null) when the hamburger drawer (#nav-menu) is
+// itself open. The drawer starts closed, so callers that need to see which nav items are
+// currently visible must open it first (if it isn't already), then decide whether to close it
+// again once they're done — see _scOpenNavMenu / _scNavItems below.
+function _scOpenNavMenu() {
+  const menu = document.getElementById("nav-menu");
+  if (!menu) return true; // nothing to open; treat as "was open" so callers don't try to close it
+  const wasOpen = menu.style.display === "block";
+  if (!wasOpen) menu.style.display = "block";
+  return wasOpen;
+}
+
+function _scNavItems() {
+  return [...document.querySelectorAll('#nav-menu .nav-menu-item')]
+    .filter(b => b.offsetParent !== null && /navTo\(/.test(b.getAttribute("onclick") || ""))
+    .slice(0, 10);
+}
+
+function _scIsTyping(el) {
+  if (!el) return false;
+  const tag = (el.tagName || "").toLowerCase();
+  return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
+}
+
+// The "topmost" open dialog: a body-level fixed-position overlay that's actually visible
+// (covers both the static ...-modal divs in the page and ones built with document.createElement),
+// or a known static modal id as a fallback. No hardcoded list to keep in sync by hand.
+function _scOpenOverlay() {
+  const seen = [];
+  document.querySelectorAll("body > div").forEach(el => {
+    if (el.id === "app" || el.id === "login-screen" || el.id === "break-lock") return; // deliberately not dismissable
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden") return;
+    if (cs.position !== "fixed") return;
+    const z = parseInt(cs.zIndex || "0", 10) || 0;
+    if (z < 50) return;
+    seen.push({el, z});
+  });
+  if (!seen.length) return null;
+  seen.sort((a, b) => b.z - a.z);
+  return seen[0].el;
+}
+
+// Modals written straight into the page's HTML (vs. ones built on the fly with
+// document.createElement, which are always removed from the DOM again on close): these must be
+// hidden, not removed, since removing them would delete the markup for good.
+const _SC_STATIC_MODAL_IDS = new Set(["holidays-modal", "profile-modal", "shortcuts-modal", "tp-modal",
+  "onshore-history-modal", "client-modal", "clarification-modal", "escalation-category-modal", "p835-modal"]);
+
+function _scCloseOverlay(el) {
+  const buttons = [...el.querySelectorAll("button")];
+  const btn = buttons.find(b => /^(cancel|close)$/i.test((b.textContent || "").trim()));
+  if (btn) { btn.click(); return true; }
+  if (_SC_STATIC_MODAL_IDS.has(el.id)) { el.style.display = "none"; return true; }
+  if (el.id === "look-menu") { el.style.display = "none"; return true; }
+  if (el.parentNode === document.body && el.id) { el.remove(); return true; } // dynamically-created overlay
+  return false;
+}
+
+function _scSaveOverlay(el) {
+  const buttons = [...el.querySelectorAll("button")].filter(b => getComputedStyle(b).display !== "none" && !b.disabled);
+  const btn = buttons.find(b => /^(save|submit)$/i.test((b.textContent || "").trim()));
+  if (btn) { btn.click(); return true; }
+  return false;
+}
+
+function _scFocusSearch() {
+  const inputs = [...document.querySelectorAll('input[id*="search" i], input[id*="filter-search" i]')];
+  const visible = inputs.find(el => el.offsetParent !== null);
+  if (visible) { visible.focus(); visible.select(); return true; }
+  return false;
+}
+
+function showShortcutsHelp() {
+  const wasOpen = _scOpenNavMenu();
+  const list = _scNavItems();
+  if (!wasOpen) document.getElementById("nav-menu").style.display = "none"; // only opened it to measure visibility
+  const html = list.map((b, i) => {
+    const n = (i + 1) % 10;
+    return `<div>g, then <kbd>${n}</kbd> &mdash; ${_esc(b.textContent.trim())}</div>`;
+  }).join("");
+  document.getElementById("shortcuts-nav-list").innerHTML = list.length
+    ? `<b>Quick nav on this screen right now:</b>${html}`
+    : "";
+  document.getElementById("shortcuts-modal").style.display = "flex";
+}
+
+function _scClearGPending() {
+  _scGPending = false;
+  clearTimeout(_scGTimer);
+  document.querySelectorAll(".shortcut-nav-badge").forEach(b => b.remove());
+  if (_scNavMenuAutoOpened) {
+    const menu = document.getElementById("nav-menu");
+    if (menu) menu.style.display = "none";
+    _scNavMenuAutoOpened = false;
+  }
+}
+
+function _scStartGPending() {
+  const wasOpen = _scOpenNavMenu();
+  _scNavMenuAutoOpened = !wasOpen; // keep the drawer open (like a quick-switcher) until a pick/Esc/timeout
+  const list = _scNavItems();
+  if (!list.length) { if (!wasOpen) document.getElementById("nav-menu").style.display = "none"; _scNavMenuAutoOpened = false; return; }
+  _scGPending = true;
+  list.forEach((b, i) => {
+    const n = (i + 1) % 10;
+    const badge = document.createElement("span");
+    badge.className = "shortcut-nav-badge";
+    badge.textContent = n;
+    b.appendChild(badge);
+  });
+  _scGTimer = setTimeout(_scClearGPending, 2500);
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+  const typing = _scIsTyping(document.activeElement);
+
+  if (_scGPending) {
+    if (e.key >= "0" && e.key <= "9") {
+      const list = _scNavItems();
+      const idx = e.key === "0" ? 9 : (parseInt(e.key, 10) - 1);
+      if (list[idx]) { e.preventDefault(); list[idx].click(); }
+      _scClearGPending();
+      return;
+    }
+    if (e.key !== "Escape") { _scClearGPending(); } // fall through so Esc still closes any dialog below
+  }
+
+  if (e.key === "Escape") {
+    const ov = _scOpenOverlay();
+    if (ov) { e.preventDefault(); _scCloseOverlay(ov); }
+    _scClearGPending();
+    return;
+  }
+
+  if (e.key === "Enter" && !typing) {
+    const ov = _scOpenOverlay();
+    if (ov) { e.preventDefault(); _scSaveOverlay(ov); }
+    return;
+  }
+  // Enter from inside a plain text/select field in a dialog also saves (not from a <textarea>,
+  // where Enter should still insert a newline, e.g. a Poster Comment box).
+  if (e.key === "Enter" && typing && (document.activeElement.tagName || "").toLowerCase() !== "textarea") {
+    const ov = _scOpenOverlay();
+    if (ov && ov.contains(document.activeElement)) { e.preventDefault(); _scSaveOverlay(ov); }
+    return;
+  }
+
+  if (typing) return;
+
+  if (e.key === "?") { e.preventDefault(); showShortcutsHelp(); return; }
+  if (e.key === "/") { if (_scFocusSearch()) e.preventDefault(); return; }
+  if (e.key === "g") { e.preventDefault(); _scStartGPending(); return; }
+});
+// ---------------------------------------------------------------------------
 let onshoreTab = "pending";
 let onshoreItems = [];
 let token = sessionStorage.getItem("wot_token") || "";
