@@ -277,6 +277,11 @@ class EscalationDetailSave(BaseModel):
     # browser at the point the popup is used, not yet persisted to the order
     data: dict = {}  # only the category's manual fields — auto fields are always server-derived
     extras: List[dict] = []   # more reasons on the same escalation: [{"category": ..., "data": {...}}]
+    # Posted $ / 835 Posted $ are, for the same reason, very often still an unsaved draft too —
+    # when present, these override the order's own stored values for the EOB-total-vs-Pending $
+    # check below only (never persisted to the order itself; that's the row's own Save).
+    live_posted_amount: Optional[float] = None
+    live_posted_835_amount: Optional[float] = None
 
 
 class ReassignRequest(BaseModel):

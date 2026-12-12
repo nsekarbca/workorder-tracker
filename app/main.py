@@ -7429,6 +7429,18 @@ def _recalc_pending(order):
         order.pending_amount = round(base - float(order.posted_amount or 0) - float(order.posted_835_amount or 0), 2)
 
 
+def _live_pending(order, live_posted_amount=None, live_posted_835_amount=None):
+    """Same formula as _recalc_pending, but using the browser's current (possibly still-unsaved)
+    Posted $ / 835 Posted $ values when given, instead of the order's own stored ones — for the
+    EOB not found reconciliation check, which very often runs before that row's own Save."""
+    base = _pending_base(order)
+    if base is None:
+        return None
+    posted = float(order.posted_amount or 0) if live_posted_amount is None else float(live_posted_amount)
+    posted_835 = float(order.posted_835_amount or 0) if live_posted_835_amount is None else float(live_posted_835_amount)
+    return round(base - posted - posted_835, 2)
+
+
 def _dup_key(edm, run, ecom: bool) -> str:
     """Duplicate key: EDM / Batch for EDM; Run + Batch for ECOM."""
     return f"{_norm_edm(run)}|{_norm_edm(edm)}" if ecom else _norm_edm(edm)
@@ -10850,9 +10862,11 @@ def _compute_escalation_auto_fields(category: str, order: models.WorkOrder, curr
     return result
 
 
-def _build_esc_fields(category: str, data: dict, order: models.WorkOrder, user: models.User, extra: bool = False) -> dict:
+def _build_esc_fields(category: str, data: dict, order: models.WorkOrder, user: models.User, extra: bool = False, live_pending=None) -> dict:
     """Auto fields recomputed from the order; only the category's manual fields come from `data`.
-    For an extra reason of a multi-reason escalation the Poster Comment is its own, typed for that reason."""
+    For an extra reason of a multi-reason escalation the Poster Comment is its own, typed for that reason.
+    live_pending, when given, is used instead of order.pending_amount for the Amount default below
+    (the colleague's own Posted $ edit is very often still an unsaved draft at this point)."""
     fields = ESCALATION_CATEGORY_FIELDS[category]
     merged = _compute_escalation_auto_fields(category, order, user)
     if extra:
@@ -10876,15 +10890,17 @@ def _build_esc_fields(category: str, data: dict, order: models.WorkOrder, user: 
                     continue
                 row = {
                     "page_number": str(ln.get("page_number") or "").strip(),
+                    "payer": str(ln.get("payer") or "").strip(),
                     "check_number": str(ln.get("check_number") or "").strip(),
                     "amount": str(ln.get("amount") or "").strip(),
                 }
-                if row["page_number"] or row["check_number"] or row["amount"]:
+                if row["page_number"] or row["payer"] or row["check_number"] or row["amount"]:
                     clean.append(row)
             if clean:
                 merged["extra_lines"] = clean
-    if "amount" in manual_keys and merged.get("amount") in (None, "") and order.pending_amount is not None:
-        merged["amount"] = str(order.pending_amount)      # Amount defaults to the order's own Pending $
+    effective_pending = order.pending_amount if live_pending is None else live_pending
+    if "amount" in manual_keys and merged.get("amount") in (None, "") and effective_pending is not None:
+        merged["amount"] = str(effective_pending)      # Amount defaults to the order's own Pending $
     if "utility_category" in manual_keys and merged.get("utility_category"):
         if merged["utility_category"] not in UTILITY_CATEGORY_OPTIONS:
             raise HTTPException(status_code=400, detail=f"utility_category must be one of {UTILITY_CATEGORY_OPTIONS}")
@@ -10955,7 +10971,8 @@ def save_escalation_detail(
     if not fields:
         raise HTTPException(status_code=400, detail=f"No detail form defined for escalation category '{category}'")
 
-    merged = _build_esc_fields(category, payload.data, order, current_user)
+    live_target = _live_pending(order, payload.live_posted_amount, payload.live_posted_835_amount)
+    merged = _build_esc_fields(category, payload.data, order, current_user, live_pending=live_target)
     if category == "EOB not found":
         missing = [lbl for key, lbl in (("page_number", "Page #"), ("payer", "Payer"), ("check_number", "Check#"))
                    if not str(merged.get(key) or "").strip()]
@@ -10971,7 +10988,7 @@ def save_escalation_detail(
         if c2 not in ESCALATION_CATEGORY_FIELDS:
             raise HTTPException(status_code=400, detail=f"'{c2}' can't be added as an extra reason")
         seen.add(c2)
-        queue.append({"category": c2, "data": _build_esc_fields(c2, (ex or {}).get("data") or {}, order, current_user, extra=True)})
+        queue.append({"category": c2, "data": _build_esc_fields(c2, (ex or {}).get("data") or {}, order, current_user, extra=True, live_pending=live_target)})
     if queue:
         merged["_queue"] = queue
 
@@ -10980,9 +10997,9 @@ def save_escalation_detail(
     # lines, plus Invoice Creation's/Patient not found's own Amount if they're ticked too - has
     # to add up to the order's Pending $ before this can be saved.
     participants = [(category, merged)] + [(q["category"], q["data"]) for q in queue]
-    if order.pending_amount is not None and any(c == "EOB not found" for c, _ in participants):
+    if live_target is not None and any(c == "EOB not found" for c, _ in participants):
         total = sum(_esc_amount_total(c, d) for c, d in participants if c in ESC_AMOUNT_SPLIT_CATEGORIES)
-        target = float(order.pending_amount)
+        target = float(live_target)
         if round(total - target, 2) != 0:
             raise HTTPException(
                 status_code=400,
