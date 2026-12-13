@@ -8911,6 +8911,13 @@ def update_colleague_fields(
         manual_values = {k: detail.data.get(k) for k in manual_keys}
         merged = _compute_escalation_auto_fields(category, order, current_user)
         merged.update(manual_values)
+        # Carry forward bookkeeping keys this re-derive doesn't itself recompute — extra_lines
+        # (EOB not found's additional Page#/Payer/Check#/Amount lines) and _done (reasons already
+        # resolved) — otherwise every row-level Save after the first would silently wipe them.
+        existing_data = detail.data or {}
+        for k in ("extra_lines", "_done"):
+            if k in existing_data:
+                merged[k] = existing_data[k]
         q_now = _refresh_queue((detail.data or {}).get("_queue"), order, current_user)
         if q_now:
             merged["_queue"] = q_now
