@@ -10890,11 +10890,21 @@ def _esc_amount_total(category: str, data: dict) -> float:
 
 def _esc_missing_required(category: str, data: dict) -> list:
     """Labels of this category's manual fields (including its own Poster Comment/Notes) that are
-    still blank in `data` - every one of them is mandatory before the detail can be saved."""
+    still blank in `data` - every one of them is mandatory before the detail can be saved, and the
+    same holds for every field of every additional line this category is carrying (EOB not found,
+    Invoice Creation, Patient not found)."""
     missing = []
+    line_fields = []
     for key, label, kind in ESCALATION_CATEGORY_FIELDS.get(category, []):
-        if kind in MANUAL_KINDS and not str((data or {}).get(key) or "").strip():
-            missing.append(label)
+        if kind in MANUAL_KINDS:
+            if not str((data or {}).get(key) or "").strip():
+                missing.append(label)
+            line_fields.append((key, label))
+    if category in MULTI_LINE_CATEGORIES:
+        for idx, ln in enumerate((data or {}).get("extra_lines") or [], start=2):
+            for key, label in line_fields:
+                if not str((ln or {}).get(key) or "").strip():
+                    missing.append(f"{label} (line {idx})")
     return missing
 
 
