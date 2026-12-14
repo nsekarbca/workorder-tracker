@@ -8721,6 +8721,28 @@ def update_colleague_fields(
     # Final posting_status after this update is applied (may be unchanged).
     final_status = payload_data.get("posting_status", order.posting_status)
 
+    # Once Posting Status is Clarification, the colleague's Poster Comment is typed manually in
+    # the Escalation Details popup for whichever category applies (its own Poster Comment/Notes
+    # field), not the row's own Poster Comment box — that's disabled in the UI at this point. Pull
+    # it back from the saved escalation detail so the order's one Poster Comment column (used
+    # everywhere else — the table, CSV exports, search) stays in sync with what was actually typed.
+    final_escalation_category = payload_data.get("escalation_category", order.escalation_category)
+    if final_status == "Clarification" and final_escalation_category in ESCALATION_CATEGORY_FIELDS:
+        pc_key = next((k for k, _label, kind in ESCALATION_CATEGORY_FIELDS[final_escalation_category] if kind == "poster_comment"), None)
+        if pc_key:
+            esc_detail = db.query(models.EscalationDetail).filter(models.EscalationDetail.order_id == order.id).first()
+            cat_comment = None
+            if esc_detail:
+                if esc_detail.category == final_escalation_category:
+                    cat_comment = (esc_detail.data or {}).get(pc_key)
+                else:
+                    for q in (esc_detail.data or {}).get("_queue", []):
+                        if q.get("category") == final_escalation_category:
+                            cat_comment = (q.get("data") or {}).get(pc_key)
+                            break
+            if cat_comment:
+                payload_data["poster_comment"] = cat_comment
+
     # Posted $, BAR Batch, and Trans Count are the core figures — nothing
     # else can be saved until all three are filled in (existing value or
     # part of this update).
@@ -10835,7 +10857,19 @@ ESCALATION_CATEGORY_FIELDS = {
 # Amount, shown for information only - it's deliberately left out of this set). When "EOB not
 # found" is escalated together with one or more of these as "another reason", the amounts
 # across all of them must add up to the order's Pending $ before the detail can be saved.
+# These are also exactly the categories that offer "+ Add another line" - Need to Delete has
+# nothing manual worth repeating per line (everything else on it is read-only/auto).
 ESC_AMOUNT_SPLIT_CATEGORIES = {"EOB not found", "Invoice Creation", "Patient not found"}
+MULTI_LINE_CATEGORIES = ESC_AMOUNT_SPLIT_CATEGORIES
+
+# Every field kind that's typed in by whoever's filling the form out, as opposed to auto/fixed/
+# user (always read-only). All of these are mandatory, and all of them repeat per additional line
+# for the categories above. poster_comment (the category's own Poster Comment/Notes field) counts
+# as manual too - it's the manual entry point for the order's comment while Posting Status is
+# Clarification (the row's own Poster Comment box is disabled then; see the colleague-save
+# endpoint below, which copies the primary category's own poster_comment field back onto the
+# order).
+MANUAL_KINDS = ("manual", "manual_date", "manual_currency", "manual_select", "poster_comment")
 
 
 def _esc_amount_total(category: str, data: dict) -> float:
@@ -10845,13 +10879,23 @@ def _esc_amount_total(category: str, data: dict) -> float:
             total += float(data["amount"])
     except (TypeError, ValueError):
         pass
-    if category == "EOB not found":
+    if category in MULTI_LINE_CATEGORIES:
         for ln in (data.get("extra_lines") or []):
             try:
                 total += float((ln or {}).get("amount") or 0)
             except (TypeError, ValueError):
                 pass
     return total
+
+
+def _esc_missing_required(category: str, data: dict) -> list:
+    """Labels of this category's manual fields (including its own Poster Comment/Notes) that are
+    still blank in `data` - every one of them is mandatory before the detail can be saved."""
+    missing = []
+    for key, label, kind in ESCALATION_CATEGORY_FIELDS.get(category, []):
+        if kind in MANUAL_KINDS and not str((data or {}).get(key) or "").strip():
+            missing.append(label)
+    return missing
 
 
 def _compute_escalation_auto_fields(category: str, order: models.WorkOrder, current_user: models.User) -> dict:
@@ -10864,44 +10908,36 @@ def _compute_escalation_auto_fields(category: str, order: models.WorkOrder, curr
             result[key] = kind.split(":", 1)[1]
         elif kind == "user":
             result[key] = current_user.full_name
-        elif kind == "poster_comment":
-            result[key] = order.poster_comment
+        # poster_comment is handled as a manual field in _build_esc_fields below, not auto-filled
+        # here - it's the manual entry point for the order's comment, not a read-only mirror.
     return result
 
 
 def _build_esc_fields(category: str, data: dict, order: models.WorkOrder, user: models.User, extra: bool = False, live_pending=None) -> dict:
-    """Auto fields recomputed from the order; only the category's manual fields come from `data`.
-    For an extra reason of a multi-reason escalation the Poster Comment is its own, typed for that reason.
+    """Auto fields recomputed from the order; only the category's manual fields (including its
+    own Poster Comment/Notes) come from `data`.
     live_pending, when given, is used instead of order.pending_amount for the Amount default below
     (the colleague's own Posted $ edit is very often still an unsaved draft at this point)."""
     fields = ESCALATION_CATEGORY_FIELDS[category]
     merged = _compute_escalation_auto_fields(category, order, user)
-    if extra:
-        for key, _label, kind in fields:
-            if kind == "poster_comment":
-                merged[key] = str((data or {}).get(key) or "").strip() or None
-    manual_kinds = ("manual", "manual_date", "manual_currency", "manual_select")
-    manual_keys = {key for key, _label, kind in fields if kind in manual_kinds}
+    manual_keys = {key for key, _label, kind in fields if kind in MANUAL_KINDS}
     for key in manual_keys:
         if key in (data or {}):
             merged[key] = data[key]
-    # "EOB not found": one escalation can cover more than one check/page, so beyond the
-    # first Page #/Check#/Amount (the manual fields above) it can carry any number of
-    # extra lines, passed through as-is and capped so one order can't carry unbounded data.
-    if category == "EOB not found":
+    # EOB not found / Invoice Creation / Patient not found: one escalation can cover more than
+    # one occurrence, so beyond the first line (the manual fields above) it can carry any number
+    # of extra lines repeating that category's own manual fields, capped so one order can't carry
+    # unbounded data.
+    if category in MULTI_LINE_CATEGORIES:
+        line_keys = [key for key, _label, kind in fields if kind in MANUAL_KINDS]
         raw_lines = (data or {}).get("extra_lines")
         if isinstance(raw_lines, list) and raw_lines:
             clean = []
             for ln in raw_lines[:25]:
                 if not isinstance(ln, dict):
                     continue
-                row = {
-                    "page_number": str(ln.get("page_number") or "").strip(),
-                    "payer": str(ln.get("payer") or "").strip(),
-                    "check_number": str(ln.get("check_number") or "").strip(),
-                    "amount": str(ln.get("amount") or "").strip(),
-                }
-                if row["page_number"] or row["payer"] or row["check_number"] or row["amount"]:
+                row = {k: str(ln.get(k) or "").strip() for k in line_keys}
+                if any(row.values()):
                     clean.append(row)
             if clean:
                 merged["extra_lines"] = clean
@@ -10980,11 +11016,6 @@ def save_escalation_detail(
 
     live_target = _live_pending(order, payload.live_posted_amount, payload.live_posted_835_amount)
     merged = _build_esc_fields(category, payload.data, order, current_user, live_pending=live_target)
-    if category == "EOB not found":
-        missing = [lbl for key, lbl in (("page_number", "Page #"), ("payer", "Payer"), ("check_number", "Check#"))
-                   if not str(merged.get(key) or "").strip()]
-        if missing:
-            raise HTTPException(status_code=400, detail=f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} required")
     # One escalation can carry more than one reason (e.g. EOB not found AND Invoice Creation). The first is worked now;
     # the others wait in _queue and come up one by one as each is resolved. The escalation closes only after the last.
     queue, seen = [], {category}
@@ -10998,6 +11029,19 @@ def save_escalation_detail(
         queue.append({"category": c2, "data": _build_esc_fields(c2, (ex or {}).get("data") or {}, order, current_user, extra=True, live_pending=live_target)})
     if queue:
         merged["_queue"] = queue
+
+    # Every manual field (including each category's own Poster Comment/Notes) is mandatory -
+    # for the primary category and for every ticked "another reason" alike.
+    missing_msgs = []
+    missing_primary = _esc_missing_required(category, merged)
+    if missing_primary:
+        missing_msgs.append(f"{category} — {', '.join(missing_primary)}")
+    for c2, d2 in queue:
+        missing_extra = _esc_missing_required(c2, d2)
+        if missing_extra:
+            missing_msgs.append(f"{c2} — {', '.join(missing_extra)}")
+    if missing_msgs:
+        raise HTTPException(status_code=400, detail="Required field(s) missing: " + "; ".join(missing_msgs))
 
     # When "EOB not found" is in the mix (as the primary category or as one of the "another
     # reason" extras), every amount-split category's amount - EOB's own first-line + any extra
