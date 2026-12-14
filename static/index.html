@@ -1724,7 +1724,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
       <b id="ecd-lines-heading">Additional lines</b>
       <div id="ecd-lines-desc" style="font-size:12px; color:#667; margin-bottom:6px;">One escalation can cover more than one of these &mdash; the fields above are the first line; add a line for each extra one.</div>
       <div id="ecd-lines"></div>
-      <button type="button" class="action-btn" id="ecd-add-line-btn" style="background:#6a4fb3; margin-top:4px;" onclick="ecdAddLine()">+ Add another line</button>
+      <button type="button" class="action-btn" id="ecd-add-line-btn" style="background:#6a4fb3; margin-top:4px;" onclick="ecdAddLine(null)">+ Add another line</button>
       <div id="ecd-lines-total" style="font-size:12.5px; color:#667; margin-top:4px;"></div>
     </div>
     <div id="ecd-other-reasons" class="form-grid"></div>
@@ -10965,6 +10965,7 @@ async function openEscalationCategoryModal(orderId, category) {
 
   document.getElementById("ecd-heading").textContent = `${category} — Details`;
   const isLocked = order.escalated === true || order.posting_status === "Completed";
+  escalationLineLocked = isLocked;
   const container = document.getElementById("ecd-fields");
   // Every manually-typed field in this category must be filled in before the detail can be
   // saved (the Amount for the split categories is pre-filled from the order's own Pending $,
@@ -10987,7 +10988,7 @@ async function openEscalationCategoryModal(orderId, category) {
       const livePend = livePending(order, draft);
       const amtSource = (key === "amount" && livePend !== null && livePend !== undefined) ? livePend : null;
       const prefill = amtSource !== null ? formatCurrency(amtSource) : "";
-      html += `<label>${lbl} <input id="ecd-field-${key}" data-key="${key}" inputmode="decimal" placeholder="$0.00" value="${prefill}" data-required="1" onchange="if (typeof ecdLinesTotal === \'function\') ecdLinesTotal();" ${isLocked ? "disabled" : ""}></label>`;
+      html += `<label>${lbl} <input id="ecd-field-${key}" data-key="${key}" inputmode="decimal" placeholder="$0.00" value="${prefill}" data-required="1" onchange="_escRecomputeLastAmount(this); if (typeof ecdLinesTotal === \'function\') ecdLinesTotal();" ${isLocked ? "disabled" : ""}></label>`;
     } else if (kind === "manual_select") {
       html += `<label>${lbl} <select id="ecd-field-${key}" data-key="${key}" data-required="1" ${isLocked ? "disabled" : ""}><option value="">—</option>`;
       UTILITY_CATEGORY_OPTIONS.forEach(opt => html += `<option value="${opt}">${opt}</option>`);
@@ -11012,16 +11013,33 @@ async function openEscalationCategoryModal(orderId, category) {
   const others = Object.keys(ESCALATION_CATEGORY_FIELDS).filter(c => c !== category);
   let otherHtml = `<div style="grid-column:1/-1; border-top:1px solid #dde; margin-top:6px; padding-top:8px;"><b>Another reason on this same order?</b>
     <div style="font-size:12px; color:#667; margin-bottom:4px;">Tick it and fill its details, including its own Poster Comment. Each reason goes to its team separately, and the order comes back to you only after all are resolved. The Poster Comment in the order row belongs to ${_esc(category)}.</div>` +
-    others.map((c, i) => `<label style="display:block; margin-top:4px;"><input type="checkbox" id="ecx-on-${i}" ${isLocked ? "disabled" : ""} onchange="document.getElementById('ecx-box-${i}').style.display = this.checked ? 'grid' : 'none'; if (typeof ecdLinesTotal === 'function') ecdLinesTotal();"> ${_esc(c)}</label>
-      <div id="ecx-box-${i}" class="form-grid" style="display:none; margin:4px 0 6px 22px;">` +
-      ESCALATION_CATEGORY_FIELDS[c].filter(([, , kind]) => MANUAL_KINDS.includes(kind)).map(([key, label, kind]) => {
-        const dis = isLocked ? "disabled" : "";
+    others.map((c, i) => {
+      const dis = isLocked ? "disabled" : "";
+      const fieldsHtml = ESCALATION_CATEGORY_FIELDS[c].filter(([, , kind]) => MANUAL_KINDS.includes(kind)).map(([key, label, kind]) => {
         if (kind === "poster_comment") return `<label style="grid-column:1/-1;">${label} for ${_esc(c)} <span style="color:#c62828;">*</span> <textarea id="ecx-${i}-${key}" data-required="1" rows="2" style="width:100%;" placeholder="Poster Comment for this reason only" ${dis}></textarea></label>`;
         if (kind === "manual_date") return `<label>${label} <span style="color:#c62828;">*</span> <input type="date" id="ecx-${i}-${key}" data-required="1" ${dis}></label>`;
         if (kind === "manual_select") return `<label>${label} <span style="color:#c62828;">*</span> <select id="ecx-${i}-${key}" data-required="1" ${dis}><option value="">—</option>${UTILITY_CATEGORY_OPTIONS.map(o2 => `<option value="${o2}">${o2}</option>`).join("")}</select></label>`;
-        if (kind === "manual_currency") return `<label>${label} <span style="color:#c62828;">*</span> <input id="ecx-${i}-${key}" data-required="1" inputmode="decimal" placeholder="$0.00" value="${(key === "amount" && livePending(order, draft) != null) ? formatCurrency(livePending(order, draft)) : ""}" onchange="if (typeof ecdLinesTotal === 'function') ecdLinesTotal();" ${dis}></label>`;
+        if (kind === "manual_currency") return `<label>${label} <span style="color:#c62828;">*</span> <input id="ecx-${i}-${key}" data-required="1" inputmode="decimal" placeholder="$0.00" value="${(key === "amount" && livePending(order, draft) != null) ? formatCurrency(livePending(order, draft)) : ""}" onchange="_escRecomputeLastAmount(this); if (typeof ecdLinesTotal === 'function') ecdLinesTotal();" ${dis}></label>`;
         return `<label>${label} <span style="color:#c62828;">*</span> <input id="ecx-${i}-${key}" data-required="1" ${dis}></label>`;
-      }).join("") + `</div>`).join("") + `</div>`;
+      }).join("");
+      // Invoice Creation / Patient not found / EOB not found, when ticked as "another reason" too,
+      // get their own "+ Add another line" the same as the primary category does - one order can
+      // have more than one occurrence of the same reason on either side of the escalation.
+      let linesHtml = "";
+      if (ESC_AMOUNT_SPLIT_CATEGORIES.has(c)) {
+        const lineFields = _escLineFields(c);
+        const addBtn = isLocked ? "" : `<button type="button" class="action-btn" style="background:#6a4fb3; padding:2px 8px; font-size:11.5px;" onclick="ecdAddLine(${i})">+ Add another line</button>`;
+        linesHtml = `<div style="grid-column:1/-1; margin-top:6px; border-top:1px dashed #dde; padding-top:6px;">
+          <b style="font-size:12px;">Additional ${lineFields.map(([, l]) => l).join(" / ")} lines</b>
+          <div style="font-size:11px; color:#667; margin-bottom:4px;">One ${_esc(c)} escalation can cover more than one of these &mdash; the fields above are the first line; add a line for each extra one.</div>
+          <div id="ecx-lines-${i}"></div>
+          ${addBtn}
+          <div id="ecx-lines-total-${i}" style="font-size:11.5px; color:#667; margin-top:4px;"></div>
+        </div>`;
+      }
+      return `<label style="display:block; margin-top:4px;"><input type="checkbox" id="ecx-on-${i}" ${isLocked ? "disabled" : ""} onchange="document.getElementById('ecx-box-${i}').style.display = this.checked ? 'grid' : 'none'; _escRecomputeLastAmount(null); if (typeof ecdLinesTotal === 'function') ecdLinesTotal();"> ${_esc(c)}</label>
+      <div id="ecx-box-${i}" class="form-grid" style="display:none; margin:4px 0 6px 22px;">${fieldsHtml}${linesHtml}</div>`;
+    }).join("") + `</div>`;
   document.getElementById("ecd-other-reasons").innerHTML = otherHtml;
   escalationDetailOthers = others;
 
@@ -11037,7 +11055,6 @@ async function openEscalationCategoryModal(orderId, category) {
     document.getElementById("ecd-lines-desc").textContent = `One ${category} escalation can cover more than one of these — the fields above are the first line; add a line for each extra one.`;
     document.getElementById("ecd-lines").innerHTML = "";
     document.getElementById("ecd-add-line-btn").style.display = isLocked ? "none" : "inline-block";
-    escalationLineLocked = isLocked;
   }
 
   // Load any previously-saved manual values for this order/category.
@@ -11049,6 +11066,7 @@ async function openEscalationCategoryModal(orderId, category) {
         const i = escalationDetailOthers.indexOf(q.category); if (i < 0) return;
         const cb = document.getElementById(`ecx-on-${i}`); if (cb) { cb.checked = true; document.getElementById(`ecx-box-${i}`).style.display = "grid"; }
         Object.entries(q.data || {}).forEach(([k, v]) => { const el = document.getElementById(`ecx-${i}-${k}`); if (el && v != null && v !== "") el.value = (k === "amount" && !isNaN(parseFloat(v))) ? formatCurrency(v) : v; });
+        if (ESC_AMOUNT_SPLIT_CATEGORIES.has(q.category)) (q.data && q.data.extra_lines || []).forEach(ln => ecdAddLine(i, ln));
       });
       fields.forEach(([key, , kind]) => {
         if (MANUAL_KINDS.includes(kind)) {
@@ -11056,7 +11074,7 @@ async function openEscalationCategoryModal(orderId, category) {
           if (el && detail.data && detail.data[key] != null && detail.data[key] !== "") el.value = (kind === "manual_currency" && detail.data[key] !== "" && !isNaN(parseFloat(detail.data[key]))) ? formatCurrency(detail.data[key]) : detail.data[key];
         }
       });
-      if (isMultiLine) (detail.data && detail.data.extra_lines || []).forEach(ln => ecdAddLine(ln));
+      if (isMultiLine) (detail.data && detail.data.extra_lines || []).forEach(ln => ecdAddLine(null, ln));
     }
   }
   ecdLinesTotal();
@@ -11071,42 +11089,57 @@ function closeEscalationCategoryModal() {
 }
 
 let escalationLineLocked = false;
-// One row's inputs, built from whichever category is open - every manual field of that category
-// (Page #/Payer/Check#/Amount/Poster Comments for EOB not found; Utility Category/Page Number/
-// Invoice Count/Amount/Notes for Invoice Creation; DOS/CB Migration date/Amount/Notes for
-// Patient not found) repeats per additional line, keyed by data-k so ecdCollectLines can read
-// any of them back generically.
-function ecdAddLine(prefill) {
+// `scope` tells every one of these which "+ Add another line" list is meant: null/undefined for
+// the primary category's own list (#ecd-lines), or the index of a ticked "another reason" extra
+// (its own list lives at #ecx-lines-<i>) - each one that also splits the Pending $ (EOB not
+// found, Invoice Creation, Patient not found) gets its own independent set of extra lines.
+function _escLinesContainerId(scope) {
+  return (scope === null || scope === undefined) ? "ecd-lines" : `ecx-lines-${scope}`;
+}
+function _escLinesScopeCategory(scope) {
+  return (scope === null || scope === undefined) ? escalationDetailCategory : (escalationDetailOthers || [])[scope];
+}
+// One row's inputs, built from whichever category this scope is open on - every manual field of
+// that category (Page #/Payer/Check#/Amount/Poster Comments for EOB not found; Utility Category/
+// Page Number/Invoice Count/Amount/Notes for Invoice Creation; DOS/CB Migration date/Amount/Notes
+// for Patient not found) repeats per additional line, keyed by data-k so ecdCollectLines can read
+// any of them back generically. Every one of these fields is mandatory, same as the first line.
+function ecdAddLine(scope, prefill) {
   prefill = prefill || {};
-  const wrap = document.getElementById("ecd-lines");
+  const wrap = document.getElementById(_escLinesContainerId(scope));
+  if (!wrap) return;
   const i = wrap.children.length;
   const row = document.createElement("div");
   row.className = "ecd-line-row";
   row.style.cssText = "display:flex; gap:6px; align-items:flex-end; flex-wrap:wrap; margin-bottom:6px; border-bottom:1px dashed #e5e5e5; padding-bottom:6px;";
   const dis = escalationLineLocked ? "disabled" : "";
-  const lineFields = _escLineFields(escalationDetailCategory);
+  const lineFields = _escLineFields(_escLinesScopeCategory(scope));
+  const req = ` <span style="color:#c62828;">*</span>`;
   let html = `<span style="font-size:12px; color:#888; width:14px;">${i + 2}.</span>`;
   lineFields.forEach(([key, label, kind]) => {
     const v = prefill[key];
     if (kind === "manual_currency") {
-      html += `<label style="flex:1; min-width:110px; font-size:11px;">${label}<input placeholder="$0.00" inputmode="decimal" class="ecd-line-f" data-k="${key}" data-kind="${kind}" value="${v ? formatCurrency(v) : ""}" style="width:100%;" onchange="ecdLinesTotal()" ${dis}></label>`;
+      html += `<label style="flex:1; min-width:110px; font-size:11px;">${label}${req}<input placeholder="$0.00" inputmode="decimal" class="ecd-line-f" data-k="${key}" data-kind="${kind}" data-required="1" value="${v ? formatCurrency(v) : ""}" style="width:100%;" onchange="_escRecomputeLastAmount(this); ecdLinesTotal();" ${dis}></label>`;
     } else if (kind === "manual_date") {
-      html += `<label style="flex:1; min-width:130px; font-size:11px;">${label}<input type="date" class="ecd-line-f" data-k="${key}" data-kind="${kind}" value="${_esc(v || "")}" style="width:100%;" ${dis}></label>`;
+      html += `<label style="flex:1; min-width:130px; font-size:11px;">${label}${req}<input type="date" class="ecd-line-f" data-k="${key}" data-kind="${kind}" data-required="1" value="${_esc(v || "")}" style="width:100%;" ${dis}></label>`;
     } else if (kind === "manual_select") {
-      html += `<label style="flex:1; min-width:130px; font-size:11px;">${label}<select class="ecd-line-f" data-k="${key}" data-kind="${kind}" style="width:100%;" ${dis}><option value="">—</option>${UTILITY_CATEGORY_OPTIONS.map(o2 => `<option value="${o2}" ${o2 === v ? "selected" : ""}>${o2}</option>`).join("")}</select></label>`;
+      html += `<label style="flex:1; min-width:130px; font-size:11px;">${label}${req}<select class="ecd-line-f" data-k="${key}" data-kind="${kind}" data-required="1" style="width:100%;" ${dis}><option value="">—</option>${UTILITY_CATEGORY_OPTIONS.map(o2 => `<option value="${o2}" ${o2 === v ? "selected" : ""}>${o2}</option>`).join("")}</select></label>`;
     } else if (kind === "poster_comment") {
-      html += `<label style="flex-basis:100%; font-size:11px;">${label}<textarea class="ecd-line-f" data-k="${key}" data-kind="${kind}" rows="1" style="width:100%;" ${dis}>${_esc(v || "")}</textarea></label>`;
+      html += `<label style="flex-basis:100%; font-size:11px;">${label}${req}<textarea class="ecd-line-f" data-k="${key}" data-kind="${kind}" data-required="1" rows="1" style="width:100%;" ${dis}>${_esc(v || "")}</textarea></label>`;
     } else {
-      html += `<label style="flex:1; min-width:110px; font-size:11px;">${label}<input class="ecd-line-f" data-k="${key}" data-kind="${kind}" value="${_esc(v || "")}" style="width:100%;" ${dis}></label>`;
+      html += `<label style="flex:1; min-width:110px; font-size:11px;">${label}${req}<input class="ecd-line-f" data-k="${key}" data-kind="${kind}" data-required="1" value="${_esc(v || "")}" style="width:100%;" ${dis}></label>`;
     }
   });
-  html += escalationLineLocked ? "" : `<button type="button" class="action-btn" style="background:#888; padding:2px 8px;" onclick="this.closest('.ecd-line-row').remove(); ecdLinesTotal();">✕</button>`;
+  html += escalationLineLocked ? "" : `<button type="button" class="action-btn" style="background:#888; padding:2px 8px;" onclick="this.closest('.ecd-line-row').remove(); _escRecomputeLastAmount(null); ecdLinesTotal();">✕</button>`;
   row.innerHTML = html;
   wrap.appendChild(row);
+  _escRecomputeLastAmount(null);
   ecdLinesTotal();
 }
-function ecdCollectLines() {
-  return [...document.querySelectorAll("#ecd-lines .ecd-line-row")].map(row => {
+function ecdCollectLines(scope) {
+  const wrap = document.getElementById(_escLinesContainerId(scope));
+  if (!wrap) return [];
+  return [...wrap.querySelectorAll(".ecd-line-row")].map(row => {
     const ln = {};
     row.querySelectorAll(".ecd-line-f").forEach(el => {
       const kind = el.dataset.kind;
@@ -11115,15 +11148,58 @@ function ecdCollectLines() {
     return ln;
   }).filter(ln => Object.values(ln).some(v => v !== "" && v != null));
 }
+// Every amount-bearing field currently on screen, in a fixed order: the primary category's own
+// Amount (if it splits the Pending $), then its additional lines' Amounts in order, then - for
+// each ticked "another reason" that also splits the Pending $, in the order it's listed - that
+// reason's own Amount and its additional lines' Amounts. Used to auto-balance the last one
+// against the order's Pending $ as the others are filled in (see _escRecomputeLastAmount).
+function _escAmountChain() {
+  const chain = [];
+  if (ESC_AMOUNT_SPLIT_CATEGORIES.has(escalationDetailCategory)) {
+    const primaryAmt = document.getElementById("ecd-field-amount");
+    if (primaryAmt) chain.push(primaryAmt);
+    document.querySelectorAll('#ecd-lines .ecd-line-row .ecd-line-f[data-k="amount"]').forEach(el => chain.push(el));
+  }
+  (escalationDetailOthers || []).forEach((c, i) => {
+    const cb = document.getElementById(`ecx-on-${i}`);
+    if (!cb || !cb.checked || !ESC_AMOUNT_SPLIT_CATEGORIES.has(c)) return;
+    const amtEl = document.getElementById(`ecx-${i}-amount`);
+    if (amtEl) chain.push(amtEl);
+    document.querySelectorAll(`#ecx-lines-${i} .ecd-line-row .ecd-line-f[data-k="amount"]`).forEach(el => chain.push(el));
+  });
+  return chain;
+}
+// Auto-balancing: whenever any Amount field changes (or a line/reason is added, removed or
+// ticked), the LAST Amount field in the chain above is recomputed as whatever's left of the
+// order's Pending $ once every other Amount field is subtracted - so filling in earlier amounts
+// fills in the last one automatically, instead of leaving the colleague to work out the
+// remainder by hand. `sourceEl` is the field the user just edited themselves, if any - editing
+// the last field directly leaves it alone (nothing left after it to recompute from).
+function _escRecomputeLastAmount(sourceEl) {
+  const order = currentOrders.find(o => o.id === escalationDetailOrderId);
+  const draft = drafts[escalationDetailOrderId] || {};
+  const livePend = order ? livePending(order, draft) : null;
+  if (livePend === null || livePend === undefined) return;
+  const chain = _escAmountChain();
+  if (chain.length < 2) return;
+  const last = chain[chain.length - 1];
+  if (sourceEl && sourceEl === last) return;
+  let sum = 0;
+  for (let k = 0; k < chain.length - 1; k++) {
+    sum += (chain[k].value ? (parseFloat(parseCurrency(chain[k].value)) || 0) : 0);
+  }
+  const remainder = Math.round(((parseFloat(livePend) || 0) - sum) * 100) / 100;
+  last.value = formatCurrency(remainder);
+}
 // Running total for "EOB not found": its own first-line Amount + every additional line, plus
-// the Amount of any ticked "another reason" that also splits the Pending $ (Invoice Creation,
-// Patient not found). Shown whenever EOB not found is in the mix (primary or ticked as an
-// extra), since that's when app/main.py's own save-time check applies.
+// the Amount (+ its own additional lines) of any ticked "another reason" that also splits the
+// Pending $ (Invoice Creation, Patient not found). Shown whenever EOB not found is in the mix
+// (primary or ticked as an extra), since that's when app/main.py's own save-time check applies.
 function ecdLinesTotal() {
   const el = document.getElementById("ecd-lines-total"); if (!el) return;
   const order = currentOrders.find(o => o.id === escalationDetailOrderId);
   const draft = drafts[escalationDetailOrderId] || {};
-  const lines = ESC_AMOUNT_SPLIT_CATEGORIES.has(escalationDetailCategory) ? ecdCollectLines() : [];
+  const lines = ESC_AMOUNT_SPLIT_CATEGORIES.has(escalationDetailCategory) ? ecdCollectLines(null) : [];
   let total = 0;
   if (ESC_AMOUNT_SPLIT_CATEGORIES.has(escalationDetailCategory)) {
     const firstAmt = document.getElementById("ecd-field-amount");
@@ -11138,6 +11214,10 @@ function ecdLinesTotal() {
     if (!ESC_AMOUNT_SPLIT_CATEGORIES.has(c)) return;
     const amtEl = document.getElementById(`ecx-${i}-amount`);
     if (amtEl && amtEl.value) total += parseFloat(parseCurrency(amtEl.value)) || 0;
+    const exLines = ecdCollectLines(i);
+    exLines.forEach(ln => { total += parseFloat(ln.amount) || 0; });
+    const exTotalEl = document.getElementById(`ecx-lines-total-${i}`);
+    if (exTotalEl) exTotalEl.textContent = exLines.length ? `${exLines.length} additional line${exLines.length === 1 ? "" : "s"}` : "";
   });
 
   const bits = [];
@@ -11171,14 +11251,25 @@ async function saveEscalationCategoryDetail() {
   document.querySelectorAll('#ecd-fields [data-required="1"]').forEach(el => {
     if (!el.disabled && !String(el.value || "").trim()) missing.push(fieldLabel(fields, el.dataset.key));
   });
+  // Primary category's own "+ Add another line" rows - every field of every line is mandatory too.
+  document.querySelectorAll('#ecd-lines .ecd-line-row').forEach((row, li) => {
+    row.querySelectorAll('.ecd-line-f[data-required="1"]').forEach(el => {
+      if (!el.disabled && !String(el.value || "").trim()) missing.push(`${fieldLabel(fields, el.dataset.k)} (line ${li + 2})`);
+    });
+  });
   escalationDetailOthers.forEach((c, i) => {
     const cb = document.getElementById(`ecx-on-${i}`); if (!cb || !cb.checked) return;
     const cFields = ESCALATION_CATEGORY_FIELDS[c] || [];
-    document.querySelectorAll(`#ecx-box-${i} [data-required="1"]`).forEach(el => {
+    document.querySelectorAll(`#ecx-box-${i} [data-required="1"]:not(.ecd-line-f)`).forEach(el => {
       if (!el.disabled && !String(el.value || "").trim()) {
         const key = el.id.replace(`ecx-${i}-`, "");
         missing.push(`${fieldLabel(cFields, key)} (${c})`);
       }
+    });
+    document.querySelectorAll(`#ecx-lines-${i} .ecd-line-row`).forEach((row, li) => {
+      row.querySelectorAll('.ecd-line-f[data-required="1"]').forEach(el => {
+        if (!el.disabled && !String(el.value || "").trim()) missing.push(`${fieldLabel(cFields, el.dataset.k)} (${c}, line ${li + 2})`);
+      });
     });
   });
   if (missing.length) {
@@ -11208,10 +11299,14 @@ async function saveEscalationCategoryDetail() {
       const el = document.getElementById(`ecx-${i}-${key}`); if (!el) return;
       d2[key] = kind === "manual_currency" ? (el.value ? parseCurrency(el.value) : "") : el.value;
     });
+    if (ESC_AMOUNT_SPLIT_CATEGORIES.has(c)) {
+      const exLines = ecdCollectLines(i);
+      if (exLines.length) d2.extra_lines = exLines;
+    }
     extras.push({category: c, data: d2});
   });
   if (ESC_AMOUNT_SPLIT_CATEGORIES.has(escalationDetailCategory)) {
-    const lines = ecdCollectLines();
+    const lines = ecdCollectLines(null);
     if (lines.length) data.extra_lines = lines;
   }
   // The row's own Posted $ edits are very often still an unsaved draft at this point (the
