@@ -7651,38 +7651,46 @@ function renderEscalations(list) {
       });
       if (r === 0) {
         html += `<td${rs} style="white-space:normal;">${onshoreBadge(o)}${teamFilesHTML(o)}</td>`;
+      }
+      {
         const toTeam = TEAM_FOR_CATEGORY[o.escalation_category];      // onshore | recon | undefined
         const eligible = !!toTeam;
         const tn = TEAM_LABELS[o.onshore_team] || "Escalation";
         if (resolved) {
-          html += `<td${rs} style="max-width:220px; white-space:normal;">${o.ventra_comment ?? ""}</td>`;
-          html += `<td${rs}>${fmtD(o.issue_closed_date)}</td>`;
+          if (r === 0) {
+            html += `<td${rs} style="max-width:220px; white-space:normal;">${o.ventra_comment ?? ""}</td>`;
+            html += `<td${rs}>${fmtD(o.issue_closed_date)}</td>`;
+          }
         } else if (canResolve) {
           const st = o.onshore_status;
           if (st === "orange") {
-            html += `<td${rs} style="white-space:normal; min-width:200px;"><div style="background:#fff1e6; border:1px solid #f5b27a; border-radius:4px; padding:4px;"><b>${tn} update:</b> ${_esc(o.onshore_comment || "")}</div>` +
+            if (r === 0) html += `<td${rs} style="white-space:normal; min-width:200px;"><div style="background:#fff1e6; border:1px solid #f5b27a; border-radius:4px; padding:4px;"><b>${tn} update:</b> ${_esc(o.onshore_comment || "")}</div>` +
               `<i style="color:#666; font-size:11px;">Still with ${tn} \u2014 they will send red when done.</i></td>` +
               `<td${rs}><button class="action-btn" style="background:#888;" onclick="showOnshoreHistory('${rk(o)}')">History</button></td>`;
           } else if (st === "with_onshore" || st === "blue") {
-            html += `<td${rs} style="white-space:normal;"><i style="color:#666;">Waiting for the ${tn} team\u2026</i></td><td${rs}><button class="action-btn" style="background:#888;" onclick="showOnshoreHistory('${rk(o)}')">History</button></td>`;
+            if (r === 0) html += `<td${rs} style="white-space:normal;"><i style="color:#666;">Waiting for the ${tn} team\u2026</i></td><td${rs}><button class="action-btn" style="background:#888;" onclick="showOnshoreHistory('${rk(o)}')">History</button></td>`;
           } else if (st === "yellow") {
-            html += `<td${rs} style="white-space:normal; min-width:200px;"><div style="background:#fff8e6; border:1px solid #f0c36d; border-radius:4px; padding:4px; margin-bottom:4px;"><b>${tn} asks:</b> ${_esc(o.onshore_comment || "")}</div>` +
+            if (r === 0) html += `<td${rs} style="white-space:normal; min-width:200px;"><div style="background:#fff8e6; border:1px solid #f0c36d; border-radius:4px; padding:4px; margin-bottom:4px;"><b>${tn} asks:</b> ${_esc(o.onshore_comment || "")}</div>` +
               `<textarea id="resolve-comment-${rk(o)}" rows="2" style="width:180px; font-family:inherit; padding:4px;" placeholder="Information for ${tn}\u2026"></textarea>` +
               `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment (optional)<br><input type="file" id="tl-files-${rk(o)}" multiple style="max-width:190px;"></div></td>` +
               `<td${rs} style="white-space:normal;"><button class="action-btn" onclick="sendOnshoreInfo('${rk(o)}', this)">Send Info to ${tn}</button><br><button class="action-btn" style="background:#888; margin-top:4px;" onclick="showOnshoreHistory('${rk(o)}')">History</button></td>`;
           } else if (st === "red") {
-            html += `<td${rs} style="white-space:normal; min-width:200px;"><div style="background:#fdecec; border:1px solid #f1a9a9; border-radius:4px; padding:4px;"><b>${tn} comment</b> (becomes the VENTRA Comment):<br>${_esc(o.onshore_comment || "")}</div>` +
+            if (r === 0) html += `<td${rs} style="white-space:normal; min-width:200px;"><div style="background:#fdecec; border:1px solid #f1a9a9; border-radius:4px; padding:4px;"><b>${tn} comment</b> (becomes the VENTRA Comment):<br>${_esc(o.onshore_comment || "")}</div>` +
               `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for colleague (optional)<br><input type="file" id="res-files-${rk(o)}" multiple style="max-width:190px;"></div></td>` +
               `<td${rs} style="white-space:normal;"><button class="action-btn" onclick="resolveEscalation('${rk(o)}', this)">Resolve</button><br><button class="action-btn" style="background:#888; margin-top:4px;" onclick="showOnshoreHistory('${rk(o)}')">\uD83D\uDCCE History</button></td>`;
           } else {
-            html += `<td${rs} style="white-space:normal;"><textarea id="resolve-comment-${rk(o)}" rows="2" style="width:180px; font-family:inherit; padding:4px;"></textarea>` +
-              `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for colleague (optional)<br><input type="file" id="res-files-${rk(o)}" multiple style="max-width:190px;"></div>` +
-              (eligible ? `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for ${toTeam === "recon" ? "Recon" : "Escalation"} (optional)<br><input type="file" id="tl-files-${rk(o)}" multiple style="max-width:190px;"></div>` : "") + `</td>`;
-            html += `<td${rs} style="white-space:normal;"><button class="action-btn" onclick="resolveEscalation('${rk(o)}', this)">Resolve</button>` +
+            // Default (not yet routed anywhere): one VENTRA Comment box per line, so each line of
+            // a multi-line escalation (EOB not found / Invoice Creation / Patient not found) can
+            // get its own note - they're combined into one comment when Resolve is clicked. The
+            // attachments and the Resolve/Send action itself stay single, on the first line's row.
+            html += `<td style="white-space:normal;"><textarea id="resolve-comment-${rk(o)}-${r}" rows="2" style="width:180px; font-family:inherit; padding:4px;" placeholder="${n > 1 ? `Comment for line ${r + 1}` : ""}"></textarea>` +
+              (r === 0 ? (`<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for colleague (optional)<br><input type="file" id="res-files-${rk(o)}" multiple style="max-width:190px;"></div>` +
+              (eligible ? `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for ${toTeam === "recon" ? "Recon" : "Escalation"} (optional)<br><input type="file" id="tl-files-${rk(o)}" multiple style="max-width:190px;"></div>` : "")) : "") + `</td>`;
+            if (r === 0) html += `<td${rs} style="white-space:normal;"><button class="action-btn" onclick="resolveEscalation('${rk(o)}', this)">Resolve</button>` +
               (eligible ? `<br><button class="action-btn" style="background:#6b4c9a; margin-top:4px;" title="Couldn't resolve it \u2014 move to the next team's queue" onclick="sendToOnshore('${rk(o)}', this)">${toTeam === "recon" ? "\uD83E\uDDFE Send to Recon" : "\uD83D\uDCDE Send to Escalation"}</button>` : "") + `</td>`;
           }
         } else {
-          html += `<td${rs}></td><td${rs}>\u23f3 Awaiting Team Lead</td>`;
+          if (r === 0) html += `<td${rs}></td><td${rs}>\u23f3 Awaiting Team Lead</td>`;
         }
       }
       html += "</tr>";
@@ -7884,9 +7892,21 @@ async function sendToOnshore(orderId, btn) {
   loadEscalations();
 }
 
+// The default (not-yet-routed) state gives a multi-line escalation one VENTRA Comment box per
+// line (resolve-comment-<orderId>-0, -1, ...) instead of a single shared box; this combines
+// them into one comment ("Line 1: ... / Line 2: ..."). A single-line escalation, or the "yellow"
+// reply-to-onshore box, still uses the one plain resolve-comment-<orderId> id and is returned as-is.
+function _escCollectComment(orderId) {
+  const perLine = [...document.querySelectorAll(`[id^="resolve-comment-${orderId}-"]`)];
+  if (perLine.length > 1) {
+    return perLine.map((el, i) => [i, el.value.trim()]).filter(([, v]) => v).map(([i, v]) => `Line ${i + 1}: ${v}`).join("\n");
+  }
+  const single = perLine[0] || document.getElementById(`resolve-comment-${orderId}`);
+  return single ? single.value.trim() : "";
+}
+
 async function sendOnshoreInfo(orderId, btn) {
-  const ta = document.getElementById(`resolve-comment-${orderId}`);
-  const text = ta ? ta.value.trim() : "";
+  const text = _escCollectComment(orderId);
   if (!text) { alert("Enter the information that was asked for."); return; }
   const form = new FormData();
   form.append("text", text);
@@ -7905,10 +7925,9 @@ async function sendOnshoreInfo(orderId, btn) {
 }
 
 async function resolveEscalation(orderId, btn) {
-  const textarea = document.getElementById(`resolve-comment-${orderId}`);
   const o = currentEscalations.find(x => rk(x) === String(orderId));
   const fromOnshore = o && o.onshore_status === "red";     // the Escalation comment becomes the VENTRA Comment
-  const comment = textarea ? textarea.value.trim() : "";
+  const comment = _escCollectComment(orderId);
   if (!comment && !fromOnshore) {
     alert("Enter a VENTRA Comment to resolve this escalation.");
     return;
