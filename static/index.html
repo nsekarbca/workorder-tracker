@@ -1721,8 +1721,8 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
     <h3 id="ecd-heading" style="margin-top:0;">Escalation Details</h3>
     <div id="ecd-fields" class="form-grid"></div>
     <div id="ecd-lines-wrap" style="display:none; margin-top:10px; border-top:1px solid #dde; padding-top:8px;">
-      <b>Additional Page # / Payer / Check# / Amount lines</b>
-      <div style="font-size:12px; color:#667; margin-bottom:6px;">One EOB can cover more than one check or page &mdash; the fields above are the first line; add a line for each extra one.</div>
+      <b id="ecd-lines-heading">Additional lines</b>
+      <div id="ecd-lines-desc" style="font-size:12px; color:#667; margin-bottom:6px;">One escalation can cover more than one of these &mdash; the fields above are the first line; add a line for each extra one.</div>
       <div id="ecd-lines"></div>
       <button type="button" class="action-btn" id="ecd-add-line-btn" style="background:#6a4fb3; margin-top:4px;" onclick="ecdAddLine()">+ Add another line</button>
       <div id="ecd-lines-total" style="font-size:12.5px; color:#667; margin-top:4px;"></div>
@@ -2142,8 +2142,18 @@ const ESCALATION_CATEGORY_FIELDS = {
 
 // Categories whose "amount" is a user-entered split of the order's Pending $ (mirrors
 // ESC_AMOUNT_SPLIT_CATEGORIES in app/main.py) - "Need to Delete"'s "amount" is auto:amount
-// (the order's own Amount, shown read-only for reference) and deliberately excluded.
+// (the order's own Amount, shown read-only for reference) and deliberately excluded. These are
+// also exactly the categories that offer "+ Add another line" (MULTI_LINE_CATEGORIES in
+// app/main.py) - Need to Delete has nothing manual worth repeating per line either.
 const ESC_AMOUNT_SPLIT_CATEGORIES = new Set(["EOB not found", "Invoice Creation", "Patient not found"]);
+
+// Every field kind that's typed in by whoever's filling the form out (as opposed to auto/fixed/
+// user, which are always read-only) - all of these are now mandatory, and all of them can repeat
+// per additional line for the categories in ESC_AMOUNT_SPLIT_CATEGORIES above.
+const MANUAL_KINDS = ["manual", "manual_date", "manual_currency", "manual_select", "poster_comment"];
+function _escLineFields(category) {
+  return (ESCALATION_CATEGORY_FIELDS[category] || []).filter(([, , kind]) => MANUAL_KINDS.includes(kind));
+}
 
 function isLeadRole() { return role === "team_lead" || role === "super_admin"; }
 function canShareOrders() { return role === "team_lead" || role === "admin" || role === "super_admin"; }
@@ -10604,6 +10614,10 @@ function renderGrid(orders, onlyId) {
       if (role === "colleague" && editable && CLARIFICATION_ONLY_FIELDS.includes(c.k) && effStatus !== "Clarification") {
         if (!(c.k === "poster_comment" && effStatus === "Completed")) editable = false;
       }
+      // Once Posting Status is set to Clarification, the row's own Poster Comment box is
+      // disabled - the comment is entered manually instead in the Escalation Details popup for
+      // whichever category is picked (its own Poster Comment / Notes field there).
+      if (c.k === "poster_comment" && effStatus === "Clarification") editable = false;
       const rawVal = effectiveValue(o, c.k) ?? "";
 
       if (c.k === "posting_status" && editable) {
@@ -10952,9 +10966,10 @@ async function openEscalationCategoryModal(orderId, category) {
   document.getElementById("ecd-heading").textContent = `${category} — Details`;
   const isLocked = order.escalated === true || order.posting_status === "Completed";
   const container = document.getElementById("ecd-fields");
-  // "EOB not found": Page #, Payer and Check# must be filled in before the detail can be saved
-  // (the Amount for that category is captured automatically from the order's own Pending $, below).
-  const REQUIRED_KEYS = category === "EOB not found" ? ["page_number", "payer", "check_number"] : [];
+  // Every manually-typed field in this category must be filled in before the detail can be
+  // saved (the Amount for the split categories is pre-filled from the order's own Pending $,
+  // below, but can still be changed, and still has to be non-blank).
+  const REQUIRED_KEYS = fields.filter(([, , kind]) => MANUAL_KINDS.includes(kind)).map(([key]) => key);
   let html = "";
   fields.forEach(([key, label, kind]) => {
     const req = REQUIRED_KEYS.includes(key);
@@ -10972,11 +10987,17 @@ async function openEscalationCategoryModal(orderId, category) {
       const livePend = livePending(order, draft);
       const amtSource = (key === "amount" && livePend !== null && livePend !== undefined) ? livePend : null;
       const prefill = amtSource !== null ? formatCurrency(amtSource) : "";
-      html += `<label>${lbl} <input id="ecd-field-${key}" data-key="${key}" inputmode="decimal" placeholder="$0.00" value="${prefill}" onchange="if (typeof ecdLinesTotal === \'function\') ecdLinesTotal();" ${isLocked ? "disabled" : ""}></label>`;
+      html += `<label>${lbl} <input id="ecd-field-${key}" data-key="${key}" inputmode="decimal" placeholder="$0.00" value="${prefill}" data-required="1" onchange="if (typeof ecdLinesTotal === \'function\') ecdLinesTotal();" ${isLocked ? "disabled" : ""}></label>`;
     } else if (kind === "manual_select") {
-      html += `<label>${lbl} <select id="ecd-field-${key}" data-key="${key}" ${isLocked ? "disabled" : ""}><option value="">—</option>`;
+      html += `<label>${lbl} <select id="ecd-field-${key}" data-key="${key}" data-required="1" ${isLocked ? "disabled" : ""}><option value="">—</option>`;
       UTILITY_CATEGORY_OPTIONS.forEach(opt => html += `<option value="${opt}">${opt}</option>`);
       html += `</select></label>`;
+    } else if (kind === "poster_comment") {
+      // The row's own Poster Comment box is disabled while Posting Status is Clarification (see
+      // the Active Queue table render) - this is now the manual entry point for it instead, same
+      // as any other manual field for this category.
+      const prefill = _esc((draft.poster_comment ?? order.poster_comment) || "");
+      html += `<label style="grid-column:1/-1;">${lbl} <textarea id="ecd-field-${key}" data-key="${key}" data-required="1" rows="2" style="width:100%;" ${isLocked ? "disabled" : ""}>${prefill}</textarea></label>`;
     } else {
       const autoVal = _escalationFieldAutoValue(order, kind, draft);
       html += `<label>${lbl} <input id="ecd-field-${key}" data-key="${key}" value="${autoVal}" disabled></label>`;
@@ -10993,23 +11014,27 @@ async function openEscalationCategoryModal(orderId, category) {
     <div style="font-size:12px; color:#667; margin-bottom:4px;">Tick it and fill its details, including its own Poster Comment. Each reason goes to its team separately, and the order comes back to you only after all are resolved. The Poster Comment in the order row belongs to ${_esc(category)}.</div>` +
     others.map((c, i) => `<label style="display:block; margin-top:4px;"><input type="checkbox" id="ecx-on-${i}" ${isLocked ? "disabled" : ""} onchange="document.getElementById('ecx-box-${i}').style.display = this.checked ? 'grid' : 'none'; if (typeof ecdLinesTotal === 'function') ecdLinesTotal();"> ${_esc(c)}</label>
       <div id="ecx-box-${i}" class="form-grid" style="display:none; margin:4px 0 6px 22px;">` +
-      ESCALATION_CATEGORY_FIELDS[c].filter(([, , kind]) => ["manual", "manual_date", "manual_currency", "manual_select", "poster_comment"].includes(kind)).map(([key, label, kind]) => {
+      ESCALATION_CATEGORY_FIELDS[c].filter(([, , kind]) => MANUAL_KINDS.includes(kind)).map(([key, label, kind]) => {
         const dis = isLocked ? "disabled" : "";
-        if (kind === "poster_comment") return `<label style="grid-column:1/-1;">${label} for ${_esc(c)} <textarea id="ecx-${i}-${key}" rows="2" style="width:100%;" placeholder="Poster Comment for this reason only" ${dis}></textarea></label>`;
-        if (kind === "manual_date") return `<label>${label} <input type="date" id="ecx-${i}-${key}" ${dis}></label>`;
-        if (kind === "manual_select") return `<label>${label} <select id="ecx-${i}-${key}" ${dis}><option value="">—</option>${UTILITY_CATEGORY_OPTIONS.map(o2 => `<option value="${o2}">${o2}</option>`).join("")}</select></label>`;
-        if (kind === "manual_currency") return `<label>${label} <input id="ecx-${i}-${key}" inputmode="decimal" placeholder="$0.00" value="${(key === "amount" && livePending(order, draft) != null) ? formatCurrency(livePending(order, draft)) : ""}" onchange="if (typeof ecdLinesTotal === 'function') ecdLinesTotal();" ${dis}></label>`;
-        return `<label>${label} <input id="ecx-${i}-${key}" ${dis}></label>`;
+        if (kind === "poster_comment") return `<label style="grid-column:1/-1;">${label} for ${_esc(c)} <span style="color:#c62828;">*</span> <textarea id="ecx-${i}-${key}" data-required="1" rows="2" style="width:100%;" placeholder="Poster Comment for this reason only" ${dis}></textarea></label>`;
+        if (kind === "manual_date") return `<label>${label} <span style="color:#c62828;">*</span> <input type="date" id="ecx-${i}-${key}" data-required="1" ${dis}></label>`;
+        if (kind === "manual_select") return `<label>${label} <span style="color:#c62828;">*</span> <select id="ecx-${i}-${key}" data-required="1" ${dis}><option value="">—</option>${UTILITY_CATEGORY_OPTIONS.map(o2 => `<option value="${o2}">${o2}</option>`).join("")}</select></label>`;
+        if (kind === "manual_currency") return `<label>${label} <span style="color:#c62828;">*</span> <input id="ecx-${i}-${key}" data-required="1" inputmode="decimal" placeholder="$0.00" value="${(key === "amount" && livePending(order, draft) != null) ? formatCurrency(livePending(order, draft)) : ""}" onchange="if (typeof ecdLinesTotal === 'function') ecdLinesTotal();" ${dis}></label>`;
+        return `<label>${label} <span style="color:#c62828;">*</span> <input id="ecx-${i}-${key}" data-required="1" ${dis}></label>`;
       }).join("") + `</div>`).join("") + `</div>`;
   document.getElementById("ecd-other-reasons").innerHTML = otherHtml;
   escalationDetailOthers = others;
 
-  // "EOB not found" can cover more than one check/page in a single escalation — an open-ended
-  // list of extra Page #/Check#/Amount lines, beyond the first line captured in the fields above.
+  // EOB not found / Invoice Creation / Patient not found (ESC_AMOUNT_SPLIT_CATEGORIES) can each
+  // cover more than one occurrence in a single escalation — an open-ended list of extra lines,
+  // repeating that category's own manual fields, beyond the first line captured above.
   const linesWrap = document.getElementById("ecd-lines-wrap");
-  const isEob = category === "EOB not found";
-  linesWrap.style.display = isEob ? "" : "none";
-  if (isEob) {
+  const isMultiLine = ESC_AMOUNT_SPLIT_CATEGORIES.has(category);
+  linesWrap.style.display = isMultiLine ? "" : "none";
+  if (isMultiLine) {
+    const lineFields = _escLineFields(category);
+    document.getElementById("ecd-lines-heading").textContent = `Additional ${lineFields.map(([, l]) => l).join(" / ")} lines`;
+    document.getElementById("ecd-lines-desc").textContent = `One ${category} escalation can cover more than one of these — the fields above are the first line; add a line for each extra one.`;
     document.getElementById("ecd-lines").innerHTML = "";
     document.getElementById("ecd-add-line-btn").style.display = isLocked ? "none" : "inline-block";
     escalationLineLocked = isLocked;
@@ -11026,12 +11051,12 @@ async function openEscalationCategoryModal(orderId, category) {
         Object.entries(q.data || {}).forEach(([k, v]) => { const el = document.getElementById(`ecx-${i}-${k}`); if (el && v != null && v !== "") el.value = (k === "amount" && !isNaN(parseFloat(v))) ? formatCurrency(v) : v; });
       });
       fields.forEach(([key, , kind]) => {
-        if (kind === "manual" || kind === "manual_date" || kind === "manual_currency" || kind === "manual_select") {
+        if (MANUAL_KINDS.includes(kind)) {
           const el = document.getElementById(`ecd-field-${key}`);
           if (el && detail.data && detail.data[key] != null && detail.data[key] !== "") el.value = (kind === "manual_currency" && detail.data[key] !== "" && !isNaN(parseFloat(detail.data[key]))) ? formatCurrency(detail.data[key]) : detail.data[key];
         }
       });
-      if (category === "EOB not found") (detail.data && detail.data.extra_lines || []).forEach(ln => ecdAddLine(ln));
+      if (isMultiLine) (detail.data && detail.data.extra_lines || []).forEach(ln => ecdAddLine(ln));
     }
   }
   ecdLinesTotal();
@@ -11046,30 +11071,49 @@ function closeEscalationCategoryModal() {
 }
 
 let escalationLineLocked = false;
+// One row's inputs, built from whichever category is open - every manual field of that category
+// (Page #/Payer/Check#/Amount/Poster Comments for EOB not found; Utility Category/Page Number/
+// Invoice Count/Amount/Notes for Invoice Creation; DOS/CB Migration date/Amount/Notes for
+// Patient not found) repeats per additional line, keyed by data-k so ecdCollectLines can read
+// any of them back generically.
 function ecdAddLine(prefill) {
   prefill = prefill || {};
   const wrap = document.getElementById("ecd-lines");
   const i = wrap.children.length;
   const row = document.createElement("div");
   row.className = "ecd-line-row";
-  row.style.cssText = "display:flex; gap:6px; align-items:center; margin-bottom:4px;";
+  row.style.cssText = "display:flex; gap:6px; align-items:flex-end; flex-wrap:wrap; margin-bottom:6px; border-bottom:1px dashed #e5e5e5; padding-bottom:6px;";
   const dis = escalationLineLocked ? "disabled" : "";
-  row.innerHTML = `<span style="font-size:12px; color:#888; width:14px;">${i + 2}.</span>
-    <input placeholder="Page #" class="ecd-line-page" value="${_esc(prefill.page_number || "")}" style="flex:1;" ${dis}>
-    <input placeholder="Payer" class="ecd-line-payer" value="${_esc(prefill.payer || "")}" style="flex:1;" ${dis}>
-    <input placeholder="Check#" class="ecd-line-check" value="${_esc(prefill.check_number || "")}" style="flex:1;" ${dis}>
-    <input placeholder="$0.00" inputmode="decimal" class="ecd-line-amount" value="${prefill.amount ? formatCurrency(prefill.amount) : ""}" style="flex:1;" onchange="ecdLinesTotal()" ${dis}>
-    ${escalationLineLocked ? "" : `<button type="button" class="action-btn" style="background:#888; padding:2px 8px;" onclick="this.closest('.ecd-line-row').remove(); ecdLinesTotal();">✕</button>`}`;
+  const lineFields = _escLineFields(escalationDetailCategory);
+  let html = `<span style="font-size:12px; color:#888; width:14px;">${i + 2}.</span>`;
+  lineFields.forEach(([key, label, kind]) => {
+    const v = prefill[key];
+    if (kind === "manual_currency") {
+      html += `<label style="flex:1; min-width:110px; font-size:11px;">${label}<input placeholder="$0.00" inputmode="decimal" class="ecd-line-f" data-k="${key}" data-kind="${kind}" value="${v ? formatCurrency(v) : ""}" style="width:100%;" onchange="ecdLinesTotal()" ${dis}></label>`;
+    } else if (kind === "manual_date") {
+      html += `<label style="flex:1; min-width:130px; font-size:11px;">${label}<input type="date" class="ecd-line-f" data-k="${key}" data-kind="${kind}" value="${_esc(v || "")}" style="width:100%;" ${dis}></label>`;
+    } else if (kind === "manual_select") {
+      html += `<label style="flex:1; min-width:130px; font-size:11px;">${label}<select class="ecd-line-f" data-k="${key}" data-kind="${kind}" style="width:100%;" ${dis}><option value="">—</option>${UTILITY_CATEGORY_OPTIONS.map(o2 => `<option value="${o2}" ${o2 === v ? "selected" : ""}>${o2}</option>`).join("")}</select></label>`;
+    } else if (kind === "poster_comment") {
+      html += `<label style="flex-basis:100%; font-size:11px;">${label}<textarea class="ecd-line-f" data-k="${key}" data-kind="${kind}" rows="1" style="width:100%;" ${dis}>${_esc(v || "")}</textarea></label>`;
+    } else {
+      html += `<label style="flex:1; min-width:110px; font-size:11px;">${label}<input class="ecd-line-f" data-k="${key}" data-kind="${kind}" value="${_esc(v || "")}" style="width:100%;" ${dis}></label>`;
+    }
+  });
+  html += escalationLineLocked ? "" : `<button type="button" class="action-btn" style="background:#888; padding:2px 8px;" onclick="this.closest('.ecd-line-row').remove(); ecdLinesTotal();">✕</button>`;
+  row.innerHTML = html;
   wrap.appendChild(row);
   ecdLinesTotal();
 }
 function ecdCollectLines() {
-  return [...document.querySelectorAll("#ecd-lines .ecd-line-row")].map(row => ({
-    page_number: row.querySelector(".ecd-line-page").value.trim(),
-    payer: row.querySelector(".ecd-line-payer").value.trim(),
-    check_number: row.querySelector(".ecd-line-check").value.trim(),
-    amount: row.querySelector(".ecd-line-amount").value ? parseCurrency(row.querySelector(".ecd-line-amount").value) : "",
-  })).filter(ln => ln.page_number || ln.payer || ln.check_number || ln.amount !== "");
+  return [...document.querySelectorAll("#ecd-lines .ecd-line-row")].map(row => {
+    const ln = {};
+    row.querySelectorAll(".ecd-line-f").forEach(el => {
+      const kind = el.dataset.kind;
+      ln[el.dataset.k] = (kind === "manual_currency") ? (el.value ? parseCurrency(el.value) : "") : el.value.trim();
+    });
+    return ln;
+  }).filter(ln => Object.values(ln).some(v => v !== "" && v != null));
 }
 // Running total for "EOB not found": its own first-line Amount + every additional line, plus
 // the Amount of any ticked "another reason" that also splits the Pending $ (Invoice Creation,
@@ -11079,7 +11123,7 @@ function ecdLinesTotal() {
   const el = document.getElementById("ecd-lines-total"); if (!el) return;
   const order = currentOrders.find(o => o.id === escalationDetailOrderId);
   const draft = drafts[escalationDetailOrderId] || {};
-  const lines = escalationDetailCategory === "EOB not found" ? ecdCollectLines() : [];
+  const lines = ESC_AMOUNT_SPLIT_CATEGORIES.has(escalationDetailCategory) ? ecdCollectLines() : [];
   let total = 0;
   if (ESC_AMOUNT_SPLIT_CATEGORIES.has(escalationDetailCategory)) {
     const firstAmt = document.getElementById("ecd-field-amount");
@@ -11097,7 +11141,7 @@ function ecdLinesTotal() {
   });
 
   const bits = [];
-  if (escalationDetailCategory === "EOB not found" && lines.length) {
+  if (ESC_AMOUNT_SPLIT_CATEGORIES.has(escalationDetailCategory) && lines.length) {
     bits.push(`${lines.length} additional line${lines.length === 1 ? "" : "s"}`);
   }
   const livePend = order ? livePending(order, draft) : null;
@@ -11119,10 +11163,23 @@ async function saveEscalationCategoryDetail() {
   if (!escalationDetailOrderId || !escalationDetailCategory) return;
   const fields = ESCALATION_CATEGORY_FIELDS[escalationDetailCategory] || [];
   const missing = [];
+  // Primary category's own required fields, plus - only for reasons that are actually ticked -
+  // that reason's own required fields too (every manual field in every category is mandatory).
+  // Labels come from the field spec itself, not the DOM (a <select>'s label element also
+  // contains all its <option> text, which would otherwise leak into the message).
+  const fieldLabel = (fieldsList, key) => (fieldsList.find(([k]) => k === key) || [, key])[1];
   document.querySelectorAll('#ecd-fields [data-required="1"]').forEach(el => {
-    if (!el.disabled && !String(el.value || "").trim()) {
-      const lbl = el.closest("label"); missing.push(lbl ? lbl.textContent.replace("*", "").trim() : el.dataset.key);
-    }
+    if (!el.disabled && !String(el.value || "").trim()) missing.push(fieldLabel(fields, el.dataset.key));
+  });
+  escalationDetailOthers.forEach((c, i) => {
+    const cb = document.getElementById(`ecx-on-${i}`); if (!cb || !cb.checked) return;
+    const cFields = ESCALATION_CATEGORY_FIELDS[c] || [];
+    document.querySelectorAll(`#ecx-box-${i} [data-required="1"]`).forEach(el => {
+      if (!el.disabled && !String(el.value || "").trim()) {
+        const key = el.id.replace(`ecx-${i}-`, "");
+        missing.push(`${fieldLabel(cFields, key)} (${c})`);
+      }
+    });
   });
   if (missing.length) {
     alert(`Please fill in: ${missing.join(", ")}`);
@@ -11135,7 +11192,7 @@ async function saveEscalationCategoryDetail() {
   }
   const data = {};
   fields.forEach(([key, , kind]) => {
-    if (kind === "manual" || kind === "manual_date" || kind === "manual_select") {
+    if (kind === "manual" || kind === "manual_date" || kind === "manual_select" || kind === "poster_comment") {
       const el = document.getElementById(`ecd-field-${key}`);
       if (el) data[key] = el.value;
     } else if (kind === "manual_currency") {
@@ -11153,7 +11210,7 @@ async function saveEscalationCategoryDetail() {
     });
     extras.push({category: c, data: d2});
   });
-  if (escalationDetailCategory === "EOB not found") {
+  if (ESC_AMOUNT_SPLIT_CATEGORIES.has(escalationDetailCategory)) {
     const lines = ecdCollectLines();
     if (lines.length) data.extra_lines = lines;
   }
@@ -11329,7 +11386,26 @@ async function saveRow(orderId, btn) {
   if (!ecom && !isUnmatchedPostingProcess() && !edmAlready && /^\d+$/.test(barText) && Number(barText) > 0 && !(Number(finalTrans) > 0)) {
     problems.push("Trans Count must be greater than 0 when BAR Batch is greater than 0");
   }
-  const finalComment = draft.poster_comment !== undefined ? draft.poster_comment : order.poster_comment;
+  let finalComment = draft.poster_comment !== undefined ? draft.poster_comment : order.poster_comment;
+  // Once Posting Status is Clarification, the row's own Poster Comment box is disabled and the
+  // comment is typed manually in the Escalation Details popup instead (saved separately, via its
+  // own Save button) - so for the "Poster Comment is required" check just below, read it back
+  // from there rather than the (never-touched) row draft.
+  const finalCategoryForComment = draft.escalation_category !== undefined ? draft.escalation_category : order.escalation_category;
+  if (finalStatus === "Clarification" && finalCategoryForComment && ESCALATION_CATEGORY_FIELDS[finalCategoryForComment]) {
+    const pcField = ESCALATION_CATEGORY_FIELDS[finalCategoryForComment].find(([, , kind]) => kind === "poster_comment");
+    if (pcField) {
+      try {
+        const r = await authFetch(`/orders/${orderId}/escalation-detail`);
+        if (r.ok) {
+          const d = await r.json();
+          if (d && d.category === finalCategoryForComment && d.data && d.data[pcField[0]] != null && d.data[pcField[0]] !== "") {
+            finalComment = d.data[pcField[0]];
+          }
+        }
+      } catch (_) { /* fall back to whatever finalComment already was */ }
+    }
+  }
   const pend$ = livePending(order, draft);
   if (pend$ !== null && (finalStatus === "Completed" || finalStatus === "Clarification")
       && Math.abs(pend$) >= 0.005 && !String(finalComment || "").trim() && !isUnmatchedPostingProcess() && !edmAlready) {
