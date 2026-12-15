@@ -7679,14 +7679,15 @@ function renderEscalations(list) {
               `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for colleague (optional)<br><input type="file" id="res-files-${rk(o)}" multiple style="max-width:190px;"></div></td>` +
               `<td${rs} style="white-space:normal;"><button class="action-btn" onclick="resolveEscalation('${rk(o)}', this)">Resolve</button><br><button class="action-btn" style="background:#888; margin-top:4px;" onclick="showOnshoreHistory('${rk(o)}')">\uD83D\uDCCE History</button></td>`;
           } else {
-            // Default (not yet routed anywhere): one VENTRA Comment box per line, so each line of
-            // a multi-line escalation (EOB not found / Invoice Creation / Patient not found) can
-            // get its own note - they're combined into one comment when Resolve is clicked. The
-            // attachments and the Resolve/Send action itself stay single, on the first line's row.
+            // Default (not yet routed anywhere): every line gets its own full set of controls -
+            // its own VENTRA Comment box, its own file choosers, and its own Resolve/Send button -
+            // instead of one shared set on the first line's row. Resolve/Send still act on the
+            // whole escalation (whichever line's button is clicked), combining every line's
+            // comment and every line's attached files together when it's sent.
             html += `<td style="white-space:normal;"><textarea id="resolve-comment-${rk(o)}-${r}" rows="2" style="width:180px; font-family:inherit; padding:4px;" placeholder="${n > 1 ? `Comment for line ${r + 1}` : ""}"></textarea>` +
-              (r === 0 ? (`<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for colleague (optional)<br><input type="file" id="res-files-${rk(o)}" multiple style="max-width:190px;"></div>` +
-              (eligible ? `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for ${toTeam === "recon" ? "Recon" : "Escalation"} (optional)<br><input type="file" id="tl-files-${rk(o)}" multiple style="max-width:190px;"></div>` : "")) : "") + `</td>`;
-            if (r === 0) html += `<td${rs} style="white-space:normal;"><button class="action-btn" onclick="resolveEscalation('${rk(o)}', this)">Resolve</button>` +
+              `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for colleague (optional)<br><input type="file" id="res-files-${rk(o)}-${r}" multiple style="max-width:190px;"></div>` +
+              (eligible ? `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for ${toTeam === "recon" ? "Recon" : "Escalation"} (optional)<br><input type="file" id="tl-files-${rk(o)}-${r}" multiple style="max-width:190px;"></div>` : "") + `</td>`;
+            html += `<td style="white-space:normal;"><button class="action-btn" onclick="resolveEscalation('${rk(o)}', this)">Resolve</button>` +
               (eligible ? `<br><button class="action-btn" style="background:#6b4c9a; margin-top:4px;" title="Couldn't resolve it \u2014 move to the next team's queue" onclick="sendToOnshore('${rk(o)}', this)">${toTeam === "recon" ? "\uD83E\uDDFE Send to Recon" : "\uD83D\uDCDE Send to Escalation"}</button>` : "") + `</td>`;
           }
         } else {
@@ -7868,9 +7869,17 @@ async function onshoreRespond(orderId, status, btn) {
   loadOnshoreQueue();
 }
 
+// A multi-line escalation's default (not-yet-routed) state gives every line its own file chooser
+// (tl-files-<orderId>-0, -1, ... / res-files-<orderId>-0, -1, ...) instead of one shared chooser;
+// this gathers whichever ones exist (falling back to the single plain id used by the onshore-
+// routed states) so every file picked on any line is sent together.
+function _collectFiles(form, orderId, prefix) {
+  const perLine = [...document.querySelectorAll(`[id^="${prefix}-${orderId}-"]`)];
+  const inputs = perLine.length ? perLine : [document.getElementById(`${prefix}-${orderId}`)].filter(Boolean);
+  inputs.forEach(fi => { if (fi && fi.files) Array.from(fi.files).forEach(f => form.append("files", f)); });
+}
 function _tlFiles(form, orderId) {
-  const fi = document.getElementById(`tl-files-${orderId}`);
-  if (fi && fi.files) Array.from(fi.files).forEach(f => form.append("files", f));
+  _collectFiles(form, orderId, "tl-files");
 }
 
 async function sendToOnshore(orderId, btn) {
@@ -7935,8 +7944,7 @@ async function resolveEscalation(orderId, btn) {
   if (btn) { btn.disabled = true; btn.textContent = "Resolving\u2026"; }
   const fd = new FormData();
   fd.append("ventra_comment", comment);
-  const fin = document.getElementById(`res-files-${orderId}`);
-  if (fin) Array.from(fin.files || []).forEach(f => fd.append("files", f));
+  _collectFiles(fd, orderId, "res-files");
   const [oid, trk] = splitRk(orderId);
   const res = await authFetch(`/orders/${oid}/resolve-escalation${trkQ(trk)}`, {method: "PATCH", body: fd});
   if (!res.ok) {
