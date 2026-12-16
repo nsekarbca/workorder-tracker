@@ -10247,7 +10247,7 @@ def resolve_escalation(
         if tr.primary:
             dd["_pdone"] = True
         else:
-            dd["_queue"] = [x for x in (dd.get("_queue") or []) if x.get("category") != tr.category]
+            dd["_queue"] = [x for x in (dd.get("_queue") or []) if not (x.get("category") == tr.category and (x.get("line") or None) == tr.line)]
         dd["_done"] = done
         det.data = dd
         flag_modified(det, "data")
@@ -10257,7 +10257,9 @@ def resolve_escalation(
             db.refresh(order)
             return order
         if len(done) > 1:
-            comment = " | ".join(f"{d['category']}: {d['comment']}" for d in done)
+            def _done_label(d):
+                return f"{d['category']} (Line {d['line']})" if d.get("line") else d["category"]
+            comment = " | ".join(f"{_done_label(d)}: {d['comment']}" for d in done)
     order.ventra_comment = comment
     order.issue_closed_date = _work_today()
     _close_escalation_event(db, order, current_user, comment)
@@ -10327,8 +10329,12 @@ class _Track:
     sit with a different team at the same time.
     """
     def __init__(self, order: models.WorkOrder, det, category: str = ""):
-        self.order, self.det, self.category = order, det, (category or "")
-        self.primary = (not self.category) or self.category == order.escalation_category
+        track = category or ""
+        base_cat, sep, line_s = track.partition("::")
+        line_num = int(line_s) if sep and line_s.isdigit() else None
+        self.order, self.det, self.category = order, det, (base_cat if sep else track)
+        self.line = line_num                          # None = the category's own first line / whole reason
+        self.primary = (not self.category) or (self.category == order.escalation_category and self.line is None)
         self.item = None
         if self.primary:
             self.category = order.escalation_category or ""
@@ -10336,7 +10342,7 @@ class _Track:
                 raise HTTPException(status_code=400, detail=f"{self.category} has already been resolved on this order")
         else:
             q = (det.data or {}).get("_queue") if det else None
-            self.item = next((x for x in (q or []) if x.get("category") == self.category), None)
+            self.item = next((x for x in (q or []) if x.get("category") == self.category and (x.get("line") or None) == self.line), None)
             if self.item is None:
                 raise HTTPException(status_code=404, detail="That escalation reason isn't open on this order")
 
@@ -10360,7 +10366,7 @@ class _Track:
 
     @property
     def msg_track(self):
-        return None if self.primary else self.category
+        return None if self.primary else _qtrack({"category": self.category, "line": self.line})
 
 
 def _track_for(db: Session, order: models.WorkOrder, track: str = "") -> _Track:
@@ -10371,7 +10377,11 @@ def _track_for(db: Session, order: models.WorkOrder, track: str = "") -> _Track:
 def _extra_view(item, order: models.WorkOrder, ex: dict, det):
     """A copy of an order's row showing one extra reason: its own category, details and hand-off state."""
     v = item.model_copy(deep=True)
-    v.track = ex.get("category")
+    v.track = _qtrack(ex)
+    # Stays the bare category name (never "<category> (Line N)") - the frontend looks this value
+    # up directly (TEAM_FOR_CATEGORY, the category filter tabs, ESCALATION_CATEGORY_FIELDS), so it
+    # has to match a real category exactly; the frontend derives the "(Line N)" display label from
+    # v.track instead, for showing only, same as it already does for every other field here.
     v.escalation_category = ex.get("category")
     v.escalation_detail = schemas.EscalationDetailOut(order_id=order.id, category=ex.get("category") or "", data=dict(ex.get("data") or {}), updated_at=det.updated_at)
     v.onshore_status, v.onshore_team = ex.get("onshore_status"), ex.get("onshore_team")
@@ -10685,7 +10695,7 @@ def onshore_queue(
         dd = (det.data or {}) if det else {}
         for ex in list(dd.get("_queue") or []) + [x for x in (dd.get("_done") or []) if x.get("data")]:
             if _q_match(tab, my_team, ex.get("onshore_status"), ex.get("onshore_team")):
-                out.append(fill(_extra_view(base, o, ex, det), o, ex.get("category")))
+                out.append(fill(_extra_view(base, o, ex, det), o, _qtrack(ex)))
     out.sort(key=lambda it: (str(it.onshore_sent_at or ""), it.id))
     return out
 
@@ -10862,6 +10872,28 @@ ESCALATION_CATEGORY_FIELDS = {
 ESC_AMOUNT_SPLIT_CATEGORIES = {"EOB not found", "Invoice Creation", "Patient not found"}
 MULTI_LINE_CATEGORIES = ESC_AMOUNT_SPLIT_CATEGORIES
 
+
+def _qtrack(ex: dict) -> str:
+    """The track string that identifies one _queue entry: the bare category for a whole "another
+    reason" entry, or "<category>::<line>" for one additional line (2nd onward) of a multi-line
+    category - each resolvable/routable on its own, same as any other reason."""
+    line = ex.get("line")
+    return f"{ex.get('category')}::{line}" if line else (ex.get("category") or "")
+
+
+def _line_queue_entries(category: str, data: dict) -> list:
+    """Each additional line (2nd onward) of a multi-line category (EOB not found / Invoice
+    Creation / Patient not found) becomes its own _queue entry, carrying only that line's own
+    field values - so it can be sent to the external team and resolved independently of the
+    category's own first line and of any other line."""
+    if category not in MULTI_LINE_CATEGORIES:
+        return []
+    out = []
+    for i, ln in enumerate((data or {}).get("extra_lines") or []):
+        fields = {k: v for k, v in (ln or {}).items() if not str(k).startswith("_")}
+        out.append({"category": category, "line": i + 2, "data": fields})
+    return out
+
 # Every field kind that's typed in by whoever's filling the form out, as opposed to auto/fixed/
 # user (always read-only). All of these are mandatory, and all of them repeat per additional line
 # for the categories above. poster_comment (the category's own Poster Comment/Notes field) counts
@@ -11029,6 +11061,7 @@ def save_escalation_detail(
     # One escalation can carry more than one reason (e.g. EOB not found AND Invoice Creation). The first is worked now;
     # the others wait in _queue and come up one by one as each is resolved. The escalation closes only after the last.
     queue, seen = [], {category}
+    queue += _line_queue_entries(category, merged)        # primary category's own additional lines
     for ex in (payload.extras or []):
         c2 = str((ex or {}).get("category") or "")
         if not c2 or c2 in seen:
@@ -11036,7 +11069,9 @@ def save_escalation_detail(
         if c2 not in ESCALATION_CATEGORY_FIELDS:
             raise HTTPException(status_code=400, detail=f"'{c2}' can't be added as an extra reason")
         seen.add(c2)
-        queue.append({"category": c2, "data": _build_esc_fields(c2, (ex or {}).get("data") or {}, order, current_user, extra=True, live_pending=live_target)})
+        d2 = _build_esc_fields(c2, (ex or {}).get("data") or {}, order, current_user, extra=True, live_pending=live_target)
+        queue.append({"category": c2, "data": d2})
+        queue += _line_queue_entries(c2, d2)              # and that extra reason's own additional lines
     if queue:
         merged["_queue"] = queue
 
@@ -11046,7 +11081,10 @@ def save_escalation_detail(
     missing_primary = _esc_missing_required(category, merged)
     if missing_primary:
         missing_msgs.append(f"{category} — {', '.join(missing_primary)}")
-    for c2, d2 in queue:
+    for q in queue:
+        if q.get("line"):
+            continue  # this line's own fields were already checked above, via its owning category's extra_lines scan
+        c2, d2 = q["category"], q["data"]
         missing_extra = _esc_missing_required(c2, d2)
         if missing_extra:
             missing_msgs.append(f"{c2} — {', '.join(missing_extra)}")
@@ -11057,7 +11095,9 @@ def save_escalation_detail(
     # reason" extras), every amount-split category's amount - EOB's own first-line + any extra
     # lines, plus Invoice Creation's/Patient not found's own Amount if they're ticked too - has
     # to add up to the order's Pending $ before this can be saved.
-    participants = [(category, merged)] + [(q["category"], q["data"]) for q in queue]
+    # Each line's own amount is already folded into its owning category's _esc_amount_total()
+    # via that category's own extra_lines, so line sub-entries are excluded here to avoid double-counting.
+    participants = [(category, merged)] + [(q["category"], q["data"]) for q in queue if not q.get("line")]
     if live_target is not None and any(c == "EOB not found" for c, _ in participants):
         total = sum(_esc_amount_total(c, d) for c, d in participants if c in ESC_AMOUNT_SPLIT_CATEGORIES)
         target = float(live_target)
@@ -11084,7 +11124,7 @@ def save_escalation_detail(
 def _open_escalation_event(db: Session, order: models.WorkOrder, user: models.User, snapshot: dict) -> None:
     """A colleague raises a (new) query: log it with its own Issue Raised Date and reset the team hand-off."""
     today = _work_today()
-    qc = [q.get("category") for q in (snapshot.get("_queue") or []) if q.get("category")]
+    qc = [q.get("category") for q in (snapshot.get("_queue") or []) if q.get("category") and not q.get("line")]
     if qc:
         snapshot = dict(snapshot); snapshot["_all"] = [order.escalation_category] + qc
     db.add(models.EscalationEvent(
