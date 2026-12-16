@@ -7467,13 +7467,11 @@ function _detailFieldValue(o, key) {
   return _detailFieldLines(o, key).filter(v => v !== "").join(", ");
 }
 
-// Every manual field of "EOB not found" / "Invoice Creation" / "Patient not found"
-// (ESC_AMOUNT_SPLIT_CATEGORIES) can carry more than one line (one escalation covering several
-// occurrences); this returns every line's value for that column, first line included, so both
-// the Escalations table and its CSV export show them all instead of just the first. Every line
-// gets a slot here (blank string if that field is empty on that line) — never skipped — so that
-// line 2's Payer lines up with line 2's Page #/Check#/Amount in the table even when one of those
-// fields was left blank for that particular line.
+// Each additional line (EOB not found / Invoice Creation / Patient not found's own "+ Add
+// another line") now resolves and routes independently, so it's registered as its own entry in
+// the escalation's queue and arrives here as its own separate order-like row (same mechanism as
+// an "another reason" category) — see _qtrack/_line_queue_entries server-side. This function
+// therefore only needs this row's OWN value for the field, never stacking every line into one cell.
 function _detailFieldLines(o, key) {
   if (o.escalation_category === "Clarification") {
     const v = o.clarification_detail && o.clarification_detail[key];
@@ -7484,21 +7482,7 @@ function _detailFieldLines(o, key) {
   const fmt = (v) => (v === null || v === undefined || v === "") ? "" :
     ((key === "amount" && !isNaN(parseFloat(v))) ? formatCurrency(v) : fmtD(v));
   const first = fmt(dd[key]);
-  const lineKeys = ESC_AMOUNT_SPLIT_CATEGORIES.has(o.escalation_category) ? _escLineFields(o.escalation_category).map(([k]) => k) : [];
-  const hasExtra = lineKeys.includes(key) && Array.isArray(dd.extra_lines) && dd.extra_lines.length;
-  if (!hasExtra) return first ? [first] : [];
-  return [first, ...dd.extra_lines.map(ln => fmt(ln && ln[key]))];
-}
-// The set of this order's own field keys that repeat per additional line (empty unless its
-// escalation category is one of ESC_AMOUNT_SPLIT_CATEGORIES) and how many lines it actually has
-// (1 when there are no additional lines) — used to split its Escalation Queue row into one row
-// per line, sharing every other column down the rows it occupies.
-function _escRowLineKeys(o) {
-  return ESC_AMOUNT_SPLIT_CATEGORIES.has(o.escalation_category) ? new Set(_escLineFields(o.escalation_category).map(([k]) => k)) : new Set();
-}
-function _escRowLineCount(o, lineKeys) {
-  const dd = (o.escalation_detail && o.escalation_detail.data) || {};
-  return (lineKeys.size && Array.isArray(dd.extra_lines) && dd.extra_lines.length) ? 1 + dd.extra_lines.length : 1;
+  return first ? [first] : [];
 }
 
 function _escalationDetailPairs(o) {
@@ -7627,75 +7611,50 @@ function renderEscalations(list) {
       lastGroup = tlName(o);
       html += tlGroupRow(lastGroup, groupCounts.get(lastGroup), colspan, "escalation");
     }
-    // One escalation that carries more than one line (EOB not found / Invoice Creation /
-    // Patient not found's own "+ Add another line") gets a separate table ROW per line instead
-    // of stacking the values inside one cell - every column that ISN'T one of that category's
-    // per-line fields (EDM#, Division#, Deposit date, the Escalation badge, VENTRA Comment,
-    // Action, etc.) spans down across all of this escalation's rows instead of repeating.
-    const lineKeys = _escRowLineKeys(o);
-    const n = _escRowLineCount(o, lineKeys);
-    const rs = n > 1 ? ` rowspan="${n}"` : "";
-    for (let r = 0; r < n; r++) {
-      html += "<tr>";
-      if (r === 0) {
-        if (byTl) html += `<td${rs}>${_esc(tlName(o))}</td>`;
-        if (showCat) html += `<td${rs}>${o.escalation_category ?? ""}</td>`;
-      }
-      cols.forEach(([key]) => {
-        if (lineKeys.has(key)) {
-          const v = _detailFieldLines(o, key)[r] ?? "";
-          html += `<td>${r > 0 ? `<span style="color:#999; font-size:10.5px;">${r + 1}.</span> ` : ""}${_esc(v)}</td>`;
-        } else if (r === 0) {
-          html += `<td${rs}>${_esc(_detailFieldValue(o, key))}</td>`;
-        }
-      });
-      if (r === 0) {
-        html += `<td${rs} style="white-space:normal;">${onshoreBadge(o)}${teamFilesHTML(o)}</td>`;
-      }
-      {
-        const toTeam = TEAM_FOR_CATEGORY[o.escalation_category];      // onshore | recon | undefined
-        const eligible = !!toTeam;
-        const tn = TEAM_LABELS[o.onshore_team] || "Escalation";
-        if (resolved) {
-          if (r === 0) {
-            html += `<td${rs} style="max-width:220px; white-space:normal;">${o.ventra_comment ?? ""}</td>`;
-            html += `<td${rs}>${fmtD(o.issue_closed_date)}</td>`;
-          }
-        } else if (canResolve) {
-          const st = o.onshore_status;
-          if (st === "orange") {
-            if (r === 0) html += `<td${rs} style="white-space:normal; min-width:200px;"><div style="background:#fff1e6; border:1px solid #f5b27a; border-radius:4px; padding:4px;"><b>${tn} update:</b> ${_esc(o.onshore_comment || "")}</div>` +
-              `<i style="color:#666; font-size:11px;">Still with ${tn} \u2014 they will send red when done.</i></td>` +
-              `<td${rs}><button class="action-btn" style="background:#888;" onclick="showOnshoreHistory('${rk(o)}')">History</button></td>`;
-          } else if (st === "with_onshore" || st === "blue") {
-            if (r === 0) html += `<td${rs} style="white-space:normal;"><i style="color:#666;">Waiting for the ${tn} team\u2026</i></td><td${rs}><button class="action-btn" style="background:#888;" onclick="showOnshoreHistory('${rk(o)}')">History</button></td>`;
-          } else if (st === "yellow") {
-            if (r === 0) html += `<td${rs} style="white-space:normal; min-width:200px;"><div style="background:#fff8e6; border:1px solid #f0c36d; border-radius:4px; padding:4px; margin-bottom:4px;"><b>${tn} asks:</b> ${_esc(o.onshore_comment || "")}</div>` +
-              `<textarea id="resolve-comment-${rk(o)}" rows="2" style="width:180px; font-family:inherit; padding:4px;" placeholder="Information for ${tn}\u2026"></textarea>` +
-              `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment (optional)<br><input type="file" id="tl-files-${rk(o)}" multiple style="max-width:190px;"></div></td>` +
-              `<td${rs} style="white-space:normal;"><button class="action-btn" onclick="sendOnshoreInfo('${rk(o)}', this)">Send Info to ${tn}</button><br><button class="action-btn" style="background:#888; margin-top:4px;" onclick="showOnshoreHistory('${rk(o)}')">History</button></td>`;
-          } else if (st === "red") {
-            if (r === 0) html += `<td${rs} style="white-space:normal; min-width:200px;"><div style="background:#fdecec; border:1px solid #f1a9a9; border-radius:4px; padding:4px;"><b>${tn} comment</b> (becomes the VENTRA Comment):<br>${_esc(o.onshore_comment || "")}</div>` +
-              `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for colleague (optional)<br><input type="file" id="res-files-${rk(o)}" multiple style="max-width:190px;"></div></td>` +
-              `<td${rs} style="white-space:normal;"><button class="action-btn" onclick="resolveEscalation('${rk(o)}', this)">Resolve</button><br><button class="action-btn" style="background:#888; margin-top:4px;" onclick="showOnshoreHistory('${rk(o)}')">\uD83D\uDCCE History</button></td>`;
-          } else {
-            // Default (not yet routed anywhere): every line gets its own full set of controls -
-            // its own VENTRA Comment box, its own file choosers, and its own Resolve/Send button -
-            // instead of one shared set on the first line's row. Resolve/Send still act on the
-            // whole escalation (whichever line's button is clicked), combining every line's
-            // comment and every line's attached files together when it's sent.
-            html += `<td style="white-space:normal;"><textarea id="resolve-comment-${rk(o)}-${r}" rows="2" style="width:180px; font-family:inherit; padding:4px;" placeholder="${n > 1 ? `Comment for line ${r + 1}` : ""}"></textarea>` +
-              `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for colleague (optional)<br><input type="file" id="res-files-${rk(o)}-${r}" multiple style="max-width:190px;"></div>` +
-              (eligible ? `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for ${toTeam === "recon" ? "Recon" : "Escalation"} (optional)<br><input type="file" id="tl-files-${rk(o)}-${r}" multiple style="max-width:190px;"></div>` : "") + `</td>`;
-            html += `<td style="white-space:normal;"><button class="action-btn" onclick="resolveEscalation('${rk(o)}', this)">Resolve</button>` +
-              (eligible ? `<br><button class="action-btn" style="background:#6b4c9a; margin-top:4px;" title="Couldn't resolve it \u2014 move to the next team's queue" onclick="sendToOnshore('${rk(o)}', this)">${toTeam === "recon" ? "\uD83E\uDDFE Send to Recon" : "\uD83D\uDCDE Send to Escalation"}</button>` : "") + `</td>`;
-          }
+    // Each additional line of EOB not found / Invoice Creation / Patient not found now resolves
+    // and routes independently, so it arrives here as its own separate row (o.track distinguishes
+    // it, via rk(o)) exactly like an "another reason" category does \u2014 no special splitting needed.
+    html += "<tr>";
+    if (byTl) html += `<td>${_esc(tlName(o))}</td>`;
+    if (showCat) html += `<td>${_esc(_escCategoryLabel(o))}</td>`;
+    cols.forEach(([key]) => html += `<td>${_esc(_detailFieldValue(o, key))}</td>`);
+    html += `<td style="white-space:normal;">${onshoreBadge(o)}${teamFilesHTML(o)}</td>`;
+    {
+      const toTeam = TEAM_FOR_CATEGORY[o.escalation_category];      // onshore | recon | undefined
+      const eligible = !!toTeam;
+      const tn = TEAM_LABELS[o.onshore_team] || "Escalation";
+      if (resolved) {
+        html += `<td style="max-width:220px; white-space:normal;">${o.ventra_comment ?? ""}</td>`;
+        html += `<td>${fmtD(o.issue_closed_date)}</td>`;
+      } else if (canResolve) {
+        const st = o.onshore_status;
+        if (st === "orange") {
+          html += `<td style="white-space:normal; min-width:200px;"><div style="background:#fff1e6; border:1px solid #f5b27a; border-radius:4px; padding:4px;"><b>${tn} update:</b> ${_esc(o.onshore_comment || "")}</div>` +
+            `<i style="color:#666; font-size:11px;">Still with ${tn} \u2014 they will send red when done.</i></td>` +
+            `<td><button class="action-btn" style="background:#888;" onclick="showOnshoreHistory('${rk(o)}')">History</button></td>`;
+        } else if (st === "with_onshore" || st === "blue") {
+          html += `<td style="white-space:normal;"><i style="color:#666;">Waiting for the ${tn} team\u2026</i></td><td><button class="action-btn" style="background:#888;" onclick="showOnshoreHistory('${rk(o)}')">History</button></td>`;
+        } else if (st === "yellow") {
+          html += `<td style="white-space:normal; min-width:200px;"><div style="background:#fff8e6; border:1px solid #f0c36d; border-radius:4px; padding:4px; margin-bottom:4px;"><b>${tn} asks:</b> ${_esc(o.onshore_comment || "")}</div>` +
+            `<textarea id="resolve-comment-${rk(o)}" rows="2" style="width:180px; font-family:inherit; padding:4px;" placeholder="Information for ${tn}\u2026"></textarea>` +
+            `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment (optional)<br><input type="file" id="tl-files-${rk(o)}" multiple style="max-width:190px;"></div></td>` +
+            `<td style="white-space:normal;"><button class="action-btn" onclick="sendOnshoreInfo('${rk(o)}', this)">Send Info to ${tn}</button><br><button class="action-btn" style="background:#888; margin-top:4px;" onclick="showOnshoreHistory('${rk(o)}')">History</button></td>`;
+        } else if (st === "red") {
+          html += `<td style="white-space:normal; min-width:200px;"><div style="background:#fdecec; border:1px solid #f1a9a9; border-radius:4px; padding:4px;"><b>${tn} comment</b> (becomes the VENTRA Comment):<br>${_esc(o.onshore_comment || "")}</div>` +
+            `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for colleague (optional)<br><input type="file" id="res-files-${rk(o)}" multiple style="max-width:190px;"></div></td>` +
+            `<td style="white-space:normal;"><button class="action-btn" onclick="resolveEscalation('${rk(o)}', this)">Resolve</button><br><button class="action-btn" style="background:#888; margin-top:4px;" onclick="showOnshoreHistory('${rk(o)}')">\uD83D\uDCCE History</button></td>`;
         } else {
-          if (r === 0) html += `<td${rs}></td><td${rs}>\u23f3 Awaiting Team Lead</td>`;
+          html += `<td style="white-space:normal;"><textarea id="resolve-comment-${rk(o)}" rows="2" style="width:180px; font-family:inherit; padding:4px;"></textarea>` +
+            `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for colleague (optional)<br><input type="file" id="res-files-${rk(o)}" multiple style="max-width:190px;"></div>` +
+            (eligible ? `<div style="font-size:11px; margin-top:4px;">\uD83D\uDCCE Attachment for ${toTeam === "recon" ? "Recon" : "Escalation"} (optional)<br><input type="file" id="tl-files-${rk(o)}" multiple style="max-width:190px;"></div>` : "") + `</td>`;
+          html += `<td style="white-space:normal;"><button class="action-btn" onclick="resolveEscalation('${rk(o)}', this)">Resolve</button>` +
+            (eligible ? `<br><button class="action-btn" style="background:#6b4c9a; margin-top:4px;" title="Couldn't resolve it \u2014 move to the next team's queue" onclick="sendToOnshore('${rk(o)}', this)">${toTeam === "recon" ? "\uD83E\uDDFE Send to Recon" : "\uD83D\uDCDE Send to Escalation"}</button>` : "") + `</td>`;
         }
+      } else {
+        html += `<td></td><td>\u23f3 Awaiting Team Lead</td>`;
       }
-      html += "</tr>";
     }
+    html += "</tr>";
   });
   html += "</tbody></table>";
   container.innerHTML = html;
@@ -7714,7 +7673,7 @@ function exportEscalationsCSV() {
   const headers = (byTl ? ["Team Lead"] : []).concat(showCat ? ["Category"] : []).concat(cols.map(([, label]) => label)).concat(["VENTRA Comment"])
     .concat(resolved ? ["Issue Closed Date"] : []);
   const rows = (byTl ? tlSortGroup(filtered) : filtered).map(o => {
-    const cells = (byTl ? [tlName(o)] : []).concat(showCat ? [o.escalation_category ?? ""] : [])
+    const cells = (byTl ? [tlName(o)] : []).concat(showCat ? [_escCategoryLabel(o)] : [])
       .concat(cols.map(([key]) => _detailFieldValue(o, key)))
       .concat([o.ventra_comment ?? ""])
       .concat(resolved ? [fmtD(o.issue_closed_date)] : []);
@@ -7733,6 +7692,13 @@ function exportEscalationsCSV() {
 // A multi-reason escalation shows one row per reason. rk() is the row's key: "12" for the main reason, "12~Invoice Creation" for an extra one.
 const rk = o => o.track ? o.id + "~" + o.track : String(o.id);
 const splitRk = k => { const t = String(k).split("~"); return [t[0], t.slice(1).join("~")]; };
+// o.escalation_category is always the bare category name (TEAM_FOR_CATEGORY/filter tabs/
+// ESCALATION_CATEGORY_FIELDS all look it up directly), so the "(Line N)" shown to the user for an
+// additional line is derived here, from the "<category>::<line>" track, for display only.
+function _escCategoryLabel(o) {
+  const line = (o.track || "").split("::")[1];
+  return line ? `${o.escalation_category ?? ""} (Line ${line})` : (o.escalation_category ?? "");
+}
 const trkQ = t => t ? "?track=" + encodeURIComponent(t) : "";
 function isTeamRole() { return role === "onshore" || role === "recon" || role === "calling"; }
 function teamLabel(o) { return TEAM_LABELS[o.onshore_team] || "Escalation"; }
