@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
+<meta charset="UTF-8"><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b2545'/%3E%3Cpath d='M10 20l9 26 8-18 8 18 9-26' fill='none' stroke='%23fff' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='50' cy='16' r='6' fill='%23f26a21'/%3E%3C/svg%3E">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WorkFlow Hub</title>
@@ -7511,6 +7511,58 @@ function _escalationDetailSummaryHTML(o) {
   return pairs.map(([label, v]) => `<div><b>${label}:</b> ${v}</div>`).join("") + extra;
 }
 
+// Active Queue: every line of a multi-line / multi-reason escalation (the category's first line,
+// its "+ Add another line" lines, every "another reason" and that reason's own lines), each with
+// its own Poster Comment and - as soon as that one line is resolved - its own VENTRA Comment.
+// Built from escalation_detail.data: lines still open sit in _queue, resolved ones in _done.
+// Returns null when the row has no such escalation (single-category rows keep the normal cells).
+function _activeEscLines(o) {
+  const det = o.escalation_detail;
+  const cat = effectiveValue(o, "escalation_category");
+  if (!det || !cat || !ESCALATION_CATEGORY_FIELDS[cat] || det.category !== cat || cat !== o.escalation_category) return null;
+  const dd = det.data || {};
+  const pcKey = c => { const f = (ESCALATION_CATEGORY_FIELDS[c] || []).find(([, , kind]) => kind === "poster_comment"); return f ? f[0] : null; };
+  const key = (c, ln) => `${c}::${ln || ""}`;
+  const done = new Map();
+  (dd._done || []).forEach(d => done.set(key(d.category, d.line), d));
+  const lines = [];
+  // The primary category's own first line
+  const pk = pcKey(cat);
+  lines.push({ category: cat, line: null, poster: (pk && dd[pk]) || o.poster_comment || "", done: done.get(key(cat, null)) || null });
+  // Every other line: still open (_queue) or already resolved (_done keeps the line's own data)
+  const seen = new Set([key(cat, null)]);
+  const others = [];
+  (dd._queue || []).concat((dd._done || []).filter(d => d.category !== cat || d.line)).forEach(x => {
+    const k = key(x.category, x.line);
+    if (seen.has(k) || !x.category) return;
+    seen.add(k);
+    const k2 = pcKey(x.category);
+    others.push({ category: x.category, line: x.line || null, poster: (k2 && (x.data || {})[k2]) || "", done: done.get(k) || null });
+  });
+  const ord = c => c === cat ? -1 : ESCALATION_OPTIONS.indexOf(c);
+  others.sort((a, b) => (ord(a.category) - ord(b.category)) || ((a.line || 1) - (b.line || 1)));
+  lines.push(...others);
+  if (lines.length < 2 && !(dd._done || []).length) return null;
+  return lines;
+}
+
+function _escLineLabel(l) { return l.line ? `${l.category} (Line ${l.line})` : l.category; }
+
+// Read-only Active Queue cell listing one value per escalation line.
+function _escLinesCellHTML(lines, field, o) {
+  const items = lines.map(l => {
+    const lbl = `<b>${_esc(_escLineLabel(l))}:</b> `;
+    if (field === "poster_comment") return `<div>${lbl}${_esc(l.poster || "—")}</div>`;
+    if (field === "escalation_category") {
+      const st = l.done ? `<span style="color:#2e7d32;" title="Resolved">&#10003;</span>` : `<span style="color:#6a4fb3;" title="Open">&#8801;</span>`;
+      return `<div>${st} ${_esc(_escLineLabel(l))}</div>`;
+    }
+    // ventra_comment: shown per line as soon as that line is resolved
+    return l.done ? `<div>${lbl}${_esc(l.done.comment || "")}</div>` : `<div style="color:#999;">${lbl}<i>Pending</i></div>`;
+  }).join("");
+  return `<div style="white-space:normal; max-width:280px; font-size:12px; line-height:1.35;">${items}</div>`;
+}
+
 function _escalationSearchText(o) {
   const dd = (o.escalation_detail && o.escalation_detail.data) || {};
   const lines = (o.escalation_category === "EOB not found" && Array.isArray(dd.extra_lines)) ? dd.extra_lines : [];
@@ -10656,6 +10708,19 @@ function renderGrid(orders, onlyId) {
         return;
       }
 
+      // Multi-line / multi-reason escalation: list every line's category, Poster Comment and
+      // (per line, as soon as it's resolved) VENTRA Comment instead of only the first one.
+      if (!editable && ["poster_comment", "ventra_comment", "escalation_category"].includes(c.k)) {
+        const escLines = _activeEscLines(o);
+        if (escLines) {
+          let cell = _escLinesCellHTML(escLines, c.k, o);
+          if (c.k === "escalation_category") cell += ` <a href="#" class="clarification-link" onclick="openEscalationCategoryModal(${o.id}, '${String(rawVal).replace(/'/g, "\\'")}'); return false;">📋 Details</a>`;
+          if (c.k === "ventra_comment") cell += teamFilesHTML(o);
+          html += `<td>${cell}</td>`;
+          return;
+        }
+      }
+
       if (c.k === "escalation_category" && (role === "colleague" || isLeadRole())) {
         html += `<td><select class="cell-edit" data-id="${o.id}" data-field="escalation_category" onchange="updateDraft(this); onEscalationCategoryChange(this, ${o.id});" ${editable ? "" : "disabled"}>`;
         html += `<option value=""></option>`;
@@ -10667,6 +10732,8 @@ function renderGrid(orders, onlyId) {
           html += ` <a href="#" class="clarification-link" onclick="openClarificationModal(${o.id}); return false;">📋 Details</a>`;
         } else if (ESCALATION_CATEGORY_FIELDS[rawVal]) {
           html += ` <a href="#" class="clarification-link" onclick="openEscalationCategoryModal(${o.id}, '${rawVal.replace(/'/g, "\\'")}'); return false;">📋 Details</a>`;
+          const escLines = _activeEscLines(o);
+          if (escLines) html += _escLinesCellHTML(escLines, "escalation_category", o);
         }
         html += `</td>`;
         return;
