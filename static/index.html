@@ -7550,6 +7550,18 @@ function _escLineLabel(l) { return l.line ? `${l.category} (Line ${l.line})` : l
 
 // Read-only Active Queue cell listing one value per escalation line.
 function _escLinesCellHTML(lines, field, o) {
+  if (field === "escalation_category") {
+    // Each category once, however many lines it has: ✓ once all its lines are resolved, else ≡ (open).
+    const cats = new Map();
+    lines.forEach(l => { const c = cats.get(l.category) || { n: 0, done: 0 }; c.n++; if (l.done) c.done++; cats.set(l.category, c); });
+    const items = Array.from(cats.entries()).map(([cat, c]) => {
+      const all = c.done === c.n;
+      const tip = c.n > 1 ? `${c.done} of ${c.n} lines resolved` : (all ? "Resolved" : "Open");
+      const st = all ? `<span style="color:#2e7d32;">&#10003;</span>` : `<span style="color:#6a4fb3;">&#8801;</span>`;
+      return `<div title="${tip}">${st} ${_esc(cat)}</div>`;
+    }).join("");
+    return `<div style="white-space:normal; max-width:280px; font-size:12px; line-height:1.35;">${items}</div>`;
+  }
   const items = lines.map(l => {
     const lbl = `<b>${_esc(_escLineLabel(l))}:</b> `;
     if (field === "poster_comment") return `<div>${lbl}${_esc(l.poster || "—")}</div>`;
