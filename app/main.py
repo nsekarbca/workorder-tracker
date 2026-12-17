@@ -8562,6 +8562,8 @@ def list_escalations(
                 models.WorkOrder.issue_closed_date.isnot(None),
             ),
             models.WorkOrder.id.in_(had_queries),
+            # still-open escalations whose lines are partly resolved: each resolved line shows here right away
+            models.WorkOrder.escalated == True,  # noqa: E712
         ))
     else:
         query = query.filter(
@@ -8599,30 +8601,78 @@ def _resolved_query_rows(db: Session, orders) -> list:
     ).order_by(models.EscalationEvent.closed_date.desc(), models.EscalationEvent.id.desc()).all():
         events.setdefault(e.order_id, []).append(e)
     clar_fields = set(schemas.ClarificationDetailOut.model_fields) - {"order_id", "updated_at"}
+    dets = _details_by_order(db, [o.id for o in orders])
     rows = []
     for o in orders:
         base = schemas.WorkOrderOut.model_validate(o)
         evs = events.get(o.id)
+        det = dets.get(o.id)
+        if o.escalated:
+            # Open escalation: list only the lines already resolved, each with its own VENTRA Comment.
+            if det and det.category == o.escalation_category:
+                rows += [r for r in _done_line_rows(base, o, det) if not o.issue_raised_date or r.issue_closed_date is None or r.issue_closed_date >= o.issue_raised_date]
+            for e in (evs or []):
+                rows.append(_event_row(base, o, e, clar_fields))
+            continue
         if not evs:
             rows.append(base)
             continue
-        for e in evs:
-            item = base.model_copy(deep=True)
-            item.issue_raised_date, item.issue_closed_date = e.raised_date, e.closed_date
-            item.escalation_category = e.category
-            item.ventra_comment, item.poster_comment = e.ventra_comment, e.poster_comment
-            try:
-                snap = json.loads(e.detail_json or "{}")
-            except ValueError:
-                snap = {}
-            if snap:
-                if e.category == "Clarification":
-                    item.clarification_detail = schemas.ClarificationDetailOut(order_id=o.id, **{k: v for k, v in snap.items() if k in clar_fields})
-                else:
-                    item.escalation_detail = schemas.EscalationDetailOut(order_id=o.id, category=e.category or "", data=snap)
-            rows.append(item)
+        for i, e in enumerate(evs):
+            # The latest closed escalation with several lines/reasons: one row per line, own comment and closed date.
+            if i == 0 and det and det.category == e.category and len(((det.data or {}).get("_done")) or []) > 1:
+                line_rows = _done_line_rows(base, o, det)
+                for r in line_rows:
+                    r.issue_raised_date = e.raised_date
+                rows += line_rows
+                continue
+            rows.append(_event_row(base, o, e, clar_fields))
     rows.sort(key=lambda r: (r.issue_closed_date or date.min, r.id), reverse=True)
     return rows
+
+
+def _done_line_rows(base, o, det) -> list:
+    """One resolved-report row per resolved line of a multi-line / multi-reason escalation."""
+    dd = det.data or {}
+    out = []
+    for d in dd.get("_done") or []:
+        cat = d.get("category") or ""
+        primary = cat == det.category and not d.get("line")
+        item = base.model_copy(deep=True)
+        item.escalation_category = cat
+        item.track = None if primary else _qtrack(d)
+        item.ventra_comment = d.get("comment")
+        try:
+            item.issue_closed_date = date.fromisoformat(d.get("at")) if d.get("at") else o.issue_closed_date
+        except (TypeError, ValueError):
+            item.issue_closed_date = o.issue_closed_date
+        data = {k: v for k, v in dd.items() if not str(k).startswith("_")} if primary else dict(d.get("data") or {})
+        pc = next((k for k, _l, kind in ESCALATION_CATEGORY_FIELDS.get(cat, []) if kind == "poster_comment"), None)
+        if pc and data.get(pc):
+            item.poster_comment = data.get(pc)
+        if not primary:
+            item.onshore_status, item.onshore_team = d.get("onshore_status"), d.get("onshore_team")
+            item.onshore_comment, item.onshore_tl_reply = d.get("onshore_comment"), d.get("onshore_tl_reply")
+        item.escalation_detail = schemas.EscalationDetailOut(order_id=o.id, category=cat, data=data, updated_at=det.updated_at)
+        out.append(item)
+    return out
+
+
+def _event_row(base, o, e, clar_fields):
+    """One resolved-report row for one closed escalation event (its own dates, category, comments and details)."""
+    item = base.model_copy(deep=True)
+    item.issue_raised_date, item.issue_closed_date = e.raised_date, e.closed_date
+    item.escalation_category = e.category
+    item.ventra_comment, item.poster_comment = e.ventra_comment, e.poster_comment
+    try:
+        snap = json.loads(e.detail_json or "{}")
+    except ValueError:
+        snap = {}
+    if snap:
+        if e.category == "Clarification":
+            item.clarification_detail = schemas.ClarificationDetailOut(order_id=o.id, **{k: v for k, v in snap.items() if k in clar_fields})
+        else:
+            item.escalation_detail = schemas.EscalationDetailOut(order_id=o.id, category=e.category or "", data=snap)
+    return item
 
 
 @app.get("/orders/{order_id}", response_model=schemas.WorkOrderOut)
