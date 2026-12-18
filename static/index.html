@@ -1717,8 +1717,9 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
 </div>
 
 <div id="escalation-category-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:100; align-items:center; justify-content:center;">
-  <div style="background:white; border-radius:8px; padding:20px; width:520px; max-width:92vw; max-height:88vh; overflow-y:auto;">
+  <div style="background:white; border-radius:8px; padding:20px; width:760px; max-width:94vw; max-height:88vh; overflow-y:auto;">
     <h3 id="ecd-heading" style="margin-top:0;">Escalation Details</h3>
+    <div id="ecd-resolved" style="display:none; margin-bottom:12px;"></div>
     <div id="ecd-fields" class="form-grid"></div>
     <div id="ecd-lines-wrap" style="display:none; margin-top:10px; border-top:1px solid #dde; padding-top:8px;">
       <b id="ecd-lines-heading">Additional lines</b>
@@ -1973,12 +1974,13 @@ const COLUMNS_STD = [
 ];
 
 // EDM process: Posted $ is the manual figure, 835 Posted $ comes from the 835 file, and
-// Pending $ = Amount - (Manual Posted $ + 835 Posted $).
+// Pending $ = Amount - (Manual Posted $ + 835 Posted $ + Exception Amount $).
 const COLUMNS_EDM = [];
 COLUMNS_STD.forEach(c => {
   if (c.k === "posted_amount") {
     COLUMNS_EDM.push({k:"posted_amount", label:"Manual Posted $", group:"col", currency:true});
     COLUMNS_EDM.push({k:"posted_835_amount", label:"835 Posted $", group:"col", currency:true});
+    COLUMNS_EDM.push({k:"exception_amount", label:"Exception Amount $ (Gottlieb/Non-Ventra/Others)", group:"col", currency:true});
   } else COLUMNS_EDM.push(c);
 });
 
@@ -2017,7 +2019,7 @@ const COLUMNS_ECOM = [
   {k:"tat_days", label:"TAT", group:"tat"},
 ];
 // every column of either layout, for label look-ups (audit log etc.)
-const COLUMNS_ALL = COLUMNS_STD.concat(COLUMNS_ECOM.filter(c => !COLUMNS_STD.some(x => x.k === c.k)), [{k:"posted_835_amount", label:"835 Posted $", group:"col", currency:true}]);
+const COLUMNS_ALL = COLUMNS_STD.concat(COLUMNS_ECOM.filter(c => !COLUMNS_STD.some(x => x.k === c.k)), [{k:"posted_835_amount", label:"835 Posted $", group:"col", currency:true}, {k:"exception_amount", label:"Exception Amount $ (Gottlieb/Non-Ventra/Others)", group:"col", currency:true}]);
 let COLUMNS = COLUMNS_STD;
 let VALUE_FILTER_FIELDS = [];
 let FILTER_FIELD_OPTIONS = [];
@@ -2058,13 +2060,52 @@ function livePending(o, d) {
   if (base === null) return null;
   const pick = k => (d && d[k] !== undefined) ? d[k] : o[k];
   const num = v => { const n = parseFloat(parseCurrency(v === null || v === undefined || v === "" ? "0" : String(v))); return isNaN(n) ? 0 : n; };
-  return base - num(pick("posted_amount")) - num(pick("posted_835_amount"));
+  return base - num(pick("posted_amount")) - num(pick("posted_835_amount")) - num(pick("exception_amount"));
+}
+
+// ---------------------------------------------------------------------
+// Manual Posted $ + 835 Posted $ + Exception Amount $ + Pending $ = Amount.
+// Every one of the four can be keyed; whenever one is keyed (or filled from the 835 form or the
+// escalation form's total), one other field is re-calculated so the four always add up:
+//   1st choice 835 Posted $  - until the colleague keys it (or saves the 835 form) themselves
+//   2nd choice Pending $     - until it's keyed (or set from the escalation form total)
+//   3rd choice Manual Posted $
+// Exception Amount $ is never changed automatically. Only the columns this process shows count.
+// ---------------------------------------------------------------------
+const AMT_FIELDS = ["posted_amount", "posted_835_amount", "exception_amount", "pending_amount"];
+const amtKeyed = {};      // order id -> amount fields the colleague set themselves, most recent last
+function _amtShown() { return AMT_FIELDS.filter(f => COLUMNS.some(c => c.k === f)); }
+function _r2(n) { return Math.round(n * 100) / 100; }
+function balanceAmounts(o, d, field, keyed) {
+  const base = pendingBase(o);
+  if (base === null) return null;
+  const shown = _amtShown();
+  const num = f => { if (!shown.includes(f)) return 0; const v = d[f] !== undefined ? d[f] : o[f]; const n = parseFloat(parseCurrency(v === null || v === undefined || v === "" ? "0" : String(v))); return isNaN(n) ? 0 : n; };
+  let target = ["posted_835_amount", "pending_amount", "posted_amount"].find(f => f !== field && shown.includes(f) && !keyed.includes(f));
+  if (!target) target = field === "pending_amount" ? "posted_amount" : "pending_amount";
+  if (target !== "pending_amount") {
+    const pend = keyed.includes("pending_amount") || field === "pending_amount" ? num("pending_amount") : 0;
+    const others = ["posted_amount", "posted_835_amount", "exception_amount"].filter(f => f !== target).reduce((a, f) => a + num(f), 0);
+    d[target] = String(Math.max(0, _r2(base - others - pend)));
+  }
+  d.pending_amount = String(_r2(base - num("posted_amount") - num("posted_835_amount") - num("exception_amount")));
+  return target;
+}
+function rebalanceRow(id, field) {
+  const o = currentOrders.find(x => x.id === id);
+  if (!o) return null;
+  if (!drafts[id]) drafts[id] = {};
+  if (field === "posted_835_amount") m835Touched.add(id);
+  let keyed = (amtKeyed[id] || []).filter(f => f !== field).concat([field]);
+  if (m835Touched.has(id) && !keyed.includes("posted_835_amount")) keyed.unshift("posted_835_amount");
+  amtKeyed[id] = keyed;
+  return balanceAmounts(o, drafts[id], field, keyed);
 }
 
 const TL_FIELDS = [];
-const TL_CORRECTION_FIELDS = ["posted_amount","bar_batch","trans_count","posting_status",
+const TL_CORRECTION_FIELDS = ["posted_amount","posted_835_amount","exception_amount","bar_batch","trans_count","posting_status",
   "poster_comment","ventra_comment","escalation_category","issue_raised_date","issue_closed_date","posted_date"];
-const COL_FIELDS = ["posted_amount","posted_835_amount","bar_batch","trans_count","posting_status",
+const COL_FIELDS = ["posted_amount","posted_835_amount","exception_amount","pending_amount","bar_batch","trans_count","posting_status",
   "poster_comment","escalation_category"];     // Issue Raised Date is stamped automatically, never typed
 const CLARIFICATION_ONLY_FIELDS = ["poster_comment","escalation_category","issue_raised_date"];
 const HIDDEN_FOR_COLLEAGUE = ["received_date","assigned_date","employee_id","employee_name"];
@@ -3142,8 +3183,7 @@ async function save835Modal() {
   if (!drafts[oid]) drafts[oid] = {};
   const ord = currentOrders.find(x => x.id === oid);
   drafts[oid].posted_835_amount = String(linesTotal);
-  m835Touched.add(oid);
-  if (ord) { const lp = livePending(ord, drafts[oid]); if (lp !== null) drafts[oid].pending_amount = String(Math.round(lp * 100) / 100); }
+  if (ord) rebalanceRow(oid, "posted_835_amount"); else m835Touched.add(oid);
   renderGrid(currentOrders, oid);
 }
 
@@ -7507,7 +7547,9 @@ function _escalationDetailSummaryHTML(o) {
     lines.map((ln, i) => `<div>&nbsp;&nbsp;${i + 2}. Page ${_esc(ln.page_number || "-")} &middot; Payer ${_esc(ln.payer || "-")} &middot; Check ${_esc(ln.check_number || "-")} &middot; ${ln.amount !== "" && ln.amount != null && !isNaN(parseFloat(ln.amount)) ? formatCurrency(ln.amount) : "-"}</div>`).join("") +
     `</div>` : "";
   const extra = done || waiting || linesHTML ? `<div style="margin-top:4px; font-size:12px;">${linesHTML}${done}${waiting}</div>` : "";
-  if (!pairs.length) return "<span style=\"color:#999;\">—</span>" + extra;
+  const fromHTML = dd._from ? `<div style="color:#6a4fb3; font-size:12px;">&#8634; Escalated again from ${_esc(dd._from)}</div>` : "";
+  if (!pairs.length) return fromHTML + "<span style=\"color:#999;\">—</span>" + extra;
+  if (fromHTML) return fromHTML + pairs.map(([label, v]) => `<div><b>${label}:</b> ${v}</div>`).join("") + extra;
   return pairs.map(([label, v]) => `<div><b>${label}:</b> ${v}</div>`).join("") + extra;
 }
 
@@ -7537,7 +7579,7 @@ function _activeEscLines(o) {
     if (seen.has(k) || !x.category) return;
     seen.add(k);
     const k2 = pcKey(x.category);
-    others.push({ category: x.category, line: x.line || null, poster: (k2 && (x.data || {})[k2]) || "", done: done.get(k) || null });
+    others.push({ category: x.category, line: x.line || null, poster: (k2 && (x.data || {})[k2]) || "", done: done.get(k) || null, from: x.from || null });
   });
   const ord = c => c === cat ? -1 : ESCALATION_OPTIONS.indexOf(c);
   others.sort((a, b) => (ord(a.category) - ord(b.category)) || ((a.line || 1) - (b.line || 1)));
@@ -7570,7 +7612,10 @@ function _escLinesCellHTML(lines, field, o) {
       return `<div>${st} ${_esc(_escLineLabel(l))}</div>`;
     }
     // ventra_comment: shown per line as soon as that line is resolved
-    return l.done ? `<div>${lbl}${_esc(l.done.comment || "")}</div>` : `<div style="color:#999;">${lbl}<i>Pending</i></div>`;
+    if (!l.done) return `<div style="color:#999;">${lbl}<i>Pending</i></div>`;
+    const tick = l.done.marked ? ` <span style="color:#2e7d32; font-weight:600;" title="Marked completed${l.done.marked_by ? " by " + _esc(l.done.marked_by) : ""}">&#9745; Completed</span>` : "";
+    const again = l.done.reraised_to ? ` <span style="color:#6a4fb3;">&rarr; escalated again as ${_esc(l.done.reraised_to)}</span>` : "";
+    return `<div>${lbl}${_esc(l.done.comment || "")}${tick}${again}</div>`;
   }).join("");
   return `<div style="white-space:normal; max-width:280px; font-size:12px; line-height:1.35;">${items}</div>`;
 }
@@ -11162,8 +11207,10 @@ async function openEscalationCategoryModal(orderId, category) {
 
   // Load any previously-saved manual values for this order/category.
   const res = await authFetch(`/orders/${orderId}/escalation-detail`);
+  _ecdRenderResolved(order, null);
   if (res.ok) {
     const detail = await res.json();
+    _ecdRenderResolved(order, detail);
     if (detail && detail.category === category) {
       ((detail.data && detail.data._queue) || []).forEach(q => {
         const i = escalationDetailOthers.indexOf(q.category); if (i < 0) return;
@@ -11183,6 +11230,121 @@ async function openEscalationCategoryModal(orderId, category) {
   ecdLinesTotal();
 
   document.getElementById("escalation-category-modal").style.display = "flex";
+}
+
+// ---------------------------------------------------------------------
+// "Resolved lines" panel at the top of the Escalation Details popup: every line of the
+// escalation with its own Poster Comment and VENTRA Comment. On each resolved line the
+// colleague can (a) tick it Completed - a reminder only - and (b) escalate it again under
+// another category when the Team Lead's answer says it belongs there (e.g. EOB not found ->
+// "this goes to Invoice Creation"). Either works while other lines are still open.
+// ---------------------------------------------------------------------
+function _ecdLineTrack(l) { return l.line ? `${l.category}::${l.line}` : l.category; }
+
+function _ecdRenderResolved(order, detail) {
+  const box = document.getElementById("ecd-resolved");
+  box.style.display = "none"; box.innerHTML = "";
+  if (!detail || !detail.data || detail.category !== order.escalation_category) return;
+  const lines = _activeEscLines(Object.assign({}, order, { escalation_detail: detail }));
+  if (!lines || !lines.some(l => l.done)) return;
+  const canAct = (role === "colleague" || isLeadRole()) && order.posting_status !== "Completed" && !order.submitted;
+  let html = `<b>Escalation lines</b><div style="font-size:12px; color:#667; margin:2px 0 6px;">Tick <b>Completed</b> on a resolved line to remember you've finished it. If the Team Lead's answer says a line belongs to another category, use <b>Escalate again</b> to raise it under that category.</div>`;
+  html += `<table style="width:100%; font-size:12.5px; border-collapse:collapse;"><thead><tr style="background:#f3f4f8;">
+    <th style="text-align:left; padding:4px;">Line</th><th style="text-align:left; padding:4px;">Poster Comment</th><th style="text-align:left; padding:4px;">VENTRA Comment</th><th style="padding:4px;">Completed</th><th style="padding:4px;"></th></tr></thead><tbody>`;
+  lines.forEach((l, i) => {
+    const d = l.done;
+    const tr = _esc(_ecdLineTrack(l));
+    const from = l.from ? `<div style="font-size:11px; color:#6a4fb3;">&#8634; from ${_esc(l.from)}</div>` : "";
+    html += `<tr style="border-top:1px solid #eee; vertical-align:top;">
+      <td style="padding:4px;"><b>${_esc(_escLineLabel(l))}</b>${from}</td>
+      <td style="padding:4px; white-space:normal;">${_esc(l.poster || "—")}</td>
+      <td style="padding:4px; white-space:normal;">${d ? _esc(d.comment || "") + (d.by ? `<div style="font-size:11px; color:#888;">${_esc(d.by)}${d.at ? " &middot; " + _esc(fmtD(d.at)) : ""}</div>` : "") : `<i style="color:#999;">Pending</i>`}</td>
+      <td style="padding:4px; text-align:center;">${d ? `<input type="checkbox" data-track="${tr}" ${d.marked ? "checked" : ""} ${canAct ? "" : "disabled"} onchange="ecdMarkLine(this)" title="${d.marked && d.marked_by ? "Marked by " + _esc(d.marked_by) : "Mark as completed"}">` : ""}</td>
+      <td style="padding:4px;">${!d ? "" : d.reraised_to ? `<span style="color:#6a4fb3; font-size:11.5px;">Escalated again as ${_esc(d.reraised_to)}</span>`
+        : canAct ? `<button type="button" class="action-btn" style="background:#6a4fb3; padding:2px 8px; font-size:11.5px;" data-track="${tr}" data-idx="${i}" onclick="ecdShowReraise(this)">Escalate again&hellip;</button>` : ""}</td></tr>
+      <tr id="ecr-row-${i}" style="display:none;"><td colspan="5" style="padding:6px 4px 10px; background:#faf9ff;"></td></tr>`;
+  });
+  html += `</tbody></table>`;
+  box.innerHTML = html;
+  box.style.display = "";
+}
+
+async function _ecdAfterChange(res) {
+  if (!res.ok) {
+    let msg = "Couldn't save.";
+    try { const j = await res.json(); msg = j.detail || msg; } catch (e) {}
+    alert(typeof msg === "string" ? msg : JSON.stringify(msg));
+    return false;
+  }
+  const upd = await res.json();
+  const id = escalationDetailOrderId, cat = escalationDetailCategory;
+  const o = (currentOrders || []).find(x => x.id === upd.id);
+  if (o) ["escalation_detail", "escalated", "posting_status", "issue_raised_date", "issue_closed_date", "ventra_comment", "timer_status", "escalation_category"]
+    .forEach(k => { if (k in upd) o[k] = upd[k]; });
+  if (drafts[upd.id]) { delete drafts[upd.id].posting_status; }
+  if (viewMode === "active") renderGrid(currentOrders);
+  if (id && cat) openEscalationCategoryModal(id, cat);
+  return true;
+}
+
+async function ecdMarkLine(cb) {
+  cb.disabled = true;
+  const res = await authFetch(`/orders/${escalationDetailOrderId}/escalation-line-mark`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ track: cb.dataset.track, done: cb.checked }),
+  });
+  if (!(await _ecdAfterChange(res))) { cb.checked = !cb.checked; cb.disabled = false; }
+}
+
+function ecdShowReraise(btn) {
+  const i = btn.dataset.idx;
+  const row = document.getElementById(`ecr-row-${i}`);
+  if (row.style.display !== "none") { row.style.display = "none"; return; }
+  document.querySelectorAll('[id^="ecr-row-"]').forEach(r => { r.style.display = "none"; r.firstElementChild.innerHTML = ""; });
+  const cats = Object.keys(ESCALATION_CATEGORY_FIELDS);
+  row.firstElementChild.innerHTML = `<div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">
+      <label style="font-size:12px;">New escalation category <span style="color:#c62828;">*</span>
+        <select id="ecr-cat" data-track="${_esc(btn.dataset.track)}" onchange="ecdReraiseFields()"><option value="">—</option>${cats.map(c => `<option value="${_esc(c)}">${_esc(c)}</option>`).join("")}</select></label>
+    </div>
+    <div id="ecr-fields" class="form-grid" style="margin-top:6px;"></div>
+    <div style="margin-top:6px;"><button type="button" class="action-btn" onclick="ecdSubmitReraise(this)">Escalate</button>
+      <button type="button" class="action-btn" style="background:#888;" onclick="this.closest('tr').style.display='none'">Cancel</button></div>`;
+  row.style.display = "";
+}
+
+function ecdReraiseFields() {
+  const c = document.getElementById("ecr-cat").value;
+  const order = currentOrders.find(o => o.id === escalationDetailOrderId) || {};
+  const box = document.getElementById("ecr-fields");
+  if (!c) { box.innerHTML = ""; return; }
+  box.innerHTML = ESCALATION_CATEGORY_FIELDS[c].filter(([, , kind]) => MANUAL_KINDS.includes(kind)).map(([key, label, kind]) => {
+    const star = ` <span style="color:#c62828;">*</span>`;
+    if (kind === "poster_comment") return `<label style="grid-column:1/-1;">${label}${star} <textarea id="ecr-f-${key}" data-key="${key}" rows="2" style="width:100%;" placeholder="Poster Comment for this escalation"></textarea></label>`;
+    if (kind === "manual_date") return `<label>${label}${star} <input type="date" id="ecr-f-${key}" data-key="${key}"></label>`;
+    if (kind === "manual_select") return `<label>${label}${star} <select id="ecr-f-${key}" data-key="${key}"><option value="">—</option>${UTILITY_CATEGORY_OPTIONS.map(o2 => `<option value="${o2}">${o2}</option>`).join("")}</select></label>`;
+    if (kind === "manual_currency") return `<label>${label}${star} <input id="ecr-f-${key}" data-key="${key}" data-currency="1" inputmode="decimal" placeholder="$0.00"></label>`;
+    return `<label>${label}${star} <input id="ecr-f-${key}" data-key="${key}"></label>`;
+  }).join("");
+}
+
+async function ecdSubmitReraise(btn) {
+  const sel = document.getElementById("ecr-cat");
+  const category = sel.value;
+  if (!category) { alert("Choose the new escalation category."); return; }
+  const data = {}, missing = [];
+  document.querySelectorAll("#ecr-fields [data-key]").forEach(el => {
+    let v = String(el.value || "").trim();
+    if (el.dataset.currency && v) v = String(parseCurrency(v));
+    if (!v) missing.push(el.closest("label").textContent.replace("*", "").trim());
+    data[el.dataset.key] = v;
+  });
+  if (missing.length) { alert("Please fill in: " + missing.join(", ")); return; }
+  btn.disabled = true;
+  const res = await authFetch(`/orders/${escalationDetailOrderId}/escalation-reraise`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ from_track: sel.dataset.track, category, data }),
+  });
+  if (!(await _ecdAfterChange(res))) btn.disabled = false;
 }
 
 function closeEscalationCategoryModal() {
@@ -11298,6 +11460,7 @@ function _escRecomputeLastAmount(sourceEl) {
 // the Amount (+ its own additional lines) of any ticked "another reason" that also splits the
 // Pending $ (Invoice Creation, Patient not found). Shown whenever EOB not found is in the mix
 // (primary or ticked as an extra), since that's when app/main.py's own save-time check applies.
+let ecdEscTotal = 0, ecdEscSplit = false;      // escalation amounts' total (becomes Pending $), and whether any amount category is in it
 function ecdLinesTotal() {
   const el = document.getElementById("ecd-lines-total"); if (!el) return;
   const order = currentOrders.find(o => o.id === escalationDetailOrderId);
@@ -11328,13 +11491,17 @@ function ecdLinesTotal() {
     bits.push(`${lines.length} additional line${lines.length === 1 ? "" : "s"}`);
   }
   const livePend = order ? livePending(order, draft) : null;
-  if (eobInvolved && order && livePend !== null && livePend !== undefined) {
+  const splitInvolved = ESC_AMOUNT_SPLIT_CATEGORIES.has(escalationDetailCategory) || (escalationDetailOthers || []).some((c, i) => {
+    const cb = document.getElementById(`ecx-on-${i}`); return cb && cb.checked && ESC_AMOUNT_SPLIT_CATEGORIES.has(c);
+  });
+  ecdEscTotal = _r2(total); ecdEscSplit = splitInvolved;
+  if (splitInvolved && order && livePend !== null && livePend !== undefined) {
     const target = parseFloat(livePend) || 0;
     const diff = Math.round((total - target) * 100) / 100;
     if (diff === 0) {
-      bits.push(`total <b style="color:#2fa63f;">${formatCurrency(total)}</b> &mdash; matches this order's Pending $ &#10003;`);
+      bits.push(`total <b style="color:#2fa63f;">${formatCurrency(total)}</b> &mdash; this is the order's Pending $ &#10003;`);
     } else {
-      bits.push(`total <b style="color:#c62828;">${formatCurrency(total)}</b> &mdash; Pending $ is ${formatCurrency(target)}, ${diff > 0 ? "over" : "short"} by ${formatCurrency(Math.abs(diff))}`);
+      bits.push(`total <b style="color:#6a4fb3;">${formatCurrency(total)}</b> &mdash; on Save this becomes the order's Pending $ (now ${formatCurrency(target)}); Manual Posted $ / 835 Posted $ adjust automatically`);
     }
   } else if (lines.length) {
     bits.push(`total (incl. first line): ${formatCurrency(total)}`);
@@ -11379,11 +11546,7 @@ async function saveEscalationCategoryDetail() {
     alert(`Please fill in: ${missing.join(", ")}`);
     return;
   }
-  const totalEl = document.getElementById("ecd-lines-total");
-  if (totalEl && (totalEl.innerHTML.includes("short by") || totalEl.innerHTML.includes("over by"))) {
-    alert("EOB not found + other reason amounts don't add up to this order's Pending $ yet. Adjust the amounts so they match before saving.");
-    return;
-  }
+  ecdLinesTotal();      // refreshes ecdEscTotal / ecdEscSplit
   const data = {};
   fields.forEach(([key, , kind]) => {
     if (kind === "manual" || kind === "manual_date" || kind === "manual_select" || kind === "poster_comment") {
@@ -11416,10 +11579,21 @@ async function saveEscalationCategoryDetail() {
   // colleague picks the escalation category, which opens this popup, before ever clicking the
   // row's own Save) - send them along so the server's EOB-total check matches against the same
   // live Pending $ this popup showed, not a possibly-stale stored value.
-  const liveDraft = drafts[escalationDetailOrderId] || {};
+  // The escalation amounts' total becomes the order's Pending $: work out the row's figures with
+  // it (Manual Posted $ / 835 Posted $ adjust, see balanceAmounts) and check against those.
+  const escOrder = currentOrders.find(o => o.id === escalationDetailOrderId);
+  const liveDraft = Object.assign({}, drafts[escalationDetailOrderId] || {});
+  let escKeyed = null;
+  if (ecdEscSplit && escOrder && pendingBase(escOrder) !== null) {
+    liveDraft.pending_amount = String(_r2(ecdEscTotal));
+    escKeyed = (amtKeyed[escalationDetailOrderId] || []).filter(f => f !== "pending_amount").concat(["pending_amount"]);
+    if (m835Touched.has(escalationDetailOrderId) && !escKeyed.includes("posted_835_amount")) escKeyed.unshift("posted_835_amount");
+    balanceAmounts(escOrder, liveDraft, "pending_amount", escKeyed);
+  }
   const body = {category: escalationDetailCategory, data, extras};
   if (liveDraft.posted_amount !== undefined) body.live_posted_amount = parseCurrency(liveDraft.posted_amount);
   if (liveDraft.posted_835_amount !== undefined) body.live_posted_835_amount = parseCurrency(liveDraft.posted_835_amount);
+  if (liveDraft.exception_amount !== undefined) body.live_exception_amount = parseCurrency(liveDraft.exception_amount);
   const res = await authFetch(`/orders/${escalationDetailOrderId}/escalation-detail`, {
     method: "PUT",
     headers: {"Content-Type": "application/json"},
@@ -11429,7 +11603,13 @@ async function saveEscalationCategoryDetail() {
     alert("Couldn't save escalation details: " + (await res.text()));
     return;
   }
+  const savedId = escalationDetailOrderId;
+  if (escKeyed) {
+    drafts[savedId] = liveDraft;
+    amtKeyed[savedId] = escKeyed;
+  }
   closeEscalationCategoryModal();
+  if (escKeyed && viewMode === "active") renderGrid(currentOrders, savedId);
 }
 
 const EDM_ALREADY_NOTE = "Already posted under BAR BATCH";
@@ -11474,35 +11654,18 @@ function updateDraft(input) {
   }
   const refocusSelect = (input.tagName === "SELECT" && document.activeElement === input && !pendingFocus);
 
-  if (field === "posted_amount" || field === "posted_835_amount") {
-    const order = currentOrders.find(o => o.id === id);
-    const hasPosted = drafts[id].posted_amount !== undefined || (order && order.posted_amount !== null && order.posted_amount !== undefined);
-    const lp = order ? livePending(order, drafts[id]) : null;
-    if (lp !== null && hasPosted) {
-      drafts[id]["pending_amount"] = (Math.round(lp * 100) / 100).toString();
-    } else {
-      delete drafts[id]["pending_amount"];
-    }
-  }
-
-  // EDM: 835 Posted $ defaults to Amount - Manual Posted $ (still editable)
+  // Manual Posted $ / 835 Posted $ / Exception Amount $ / Pending $: keep the four adding up to Amount.
   let autoOpen = false;
-  if (field === "posted_amount" && role === "colleague" && isEdmProcess() && !m835Touched.has(id)) {
-    const order = currentOrders.find(o => o.id === id);
-    const base = order ? pendingBase(order) : null;
-    if (base !== null && value !== null) {
-      const rest = Math.max(0, Math.round((base - _num(value)) * 100) / 100);
-      drafts[id]["posted_835_amount"] = String(rest);
-      drafts[id]["pending_amount"] = String(Math.round((base - _num(value) - rest) * 100) / 100);
-      autoOpen = rest > 0;
-    }
+  if (AMT_FIELDS.includes(field)) {
+    const target = rebalanceRow(id, field);
+    // EDM: 835 Posted $ filled in automatically from Manual Posted $ -> open the 835 form for its lines
+    autoOpen = role === "colleague" && isEdmProcess() && field === "posted_amount" && target === "posted_835_amount" && _num(drafts[id].posted_835_amount) > 0;
   }
-  if (field === "posted_835_amount") m835Touched.add(id);
   if (role === "colleague" && isEdmProcess() && field !== "poster_comment" && field !== "posted_835_amount" && orderForDraft) {
     const d = drafts[id], cur = d.poster_comment !== undefined ? d.poster_comment : orderForDraft.poster_comment;
     if (edmAlreadyPosted(orderForDraft, d)) {
       if (!String(cur || "").trim()) { d.poster_comment = EDM_ALREADY_NOTE; edmAutoNote.add(id); }
-      if (!m835Touched.has(id)) { d.posted_835_amount = "0"; d.pending_amount = String(Math.round(Number(orderForDraft.amount) * 100) / 100); autoOpen = false; }
+      if (!m835Touched.has(id)) { d.posted_835_amount = "0"; d.pending_amount = String(Math.round((Number(orderForDraft.amount) - _num(d.exception_amount !== undefined ? d.exception_amount : orderForDraft.exception_amount)) * 100) / 100); autoOpen = false; }
     } else if (edmAutoNote.has(id) && d.poster_comment === EDM_ALREADY_NOTE) { d.poster_comment = null; edmAutoNote.delete(id); }
   }
   renderGrid(currentOrders, id);
@@ -11522,8 +11685,8 @@ async function saveRow(orderId, btn) {
 
   const payload = {};
   for (const [field, value] of Object.entries(draft)) {
-    if (field === "pending_amount") continue;
-    payload[field] = (field === "posted_amount" || field === "posted_835_amount") ? parseCurrency(value) : value;
+    if (field === "pending_amount") continue;      // always worked out from the other three on the server
+    payload[field] = (field === "posted_amount" || field === "posted_835_amount" || field === "exception_amount") ? parseCurrency(value) : value;
   }
 
   if (isLeadRole()) {
@@ -11555,10 +11718,16 @@ async function saveRow(orderId, btn) {
 
   const finalStatus = draft.posting_status !== undefined ? draft.posting_status : order.posting_status;
   const finalPosted = draft.posted_amount !== undefined ? draft.posted_amount : order.posted_amount;
-  const finalBar = draft.bar_batch !== undefined ? draft.bar_batch : order.bar_batch;
-  const finalTrans = draft.trans_count !== undefined ? draft.trans_count : order.trans_count;
+  let finalBar = draft.bar_batch !== undefined ? draft.bar_batch : order.bar_batch;
+  let finalTrans = draft.trans_count !== undefined ? draft.trans_count : order.trans_count;
 
   const ecom = isEcomProcess();
+  // Nothing posted manually (the Amount is all 835 / Exception / escalated Pending $): a blank
+  // BAR Batch / Trans Count is taken as 0.
+  if (!ecom && finalPosted !== null && finalPosted !== undefined && finalPosted !== "" && Math.abs(Number(parseCurrency(finalPosted))) < 0.005) {
+    if (!String(finalBar || "").trim()) { finalBar = "0"; payload.bar_batch = "0"; }
+    if (finalTrans === null || finalTrans === undefined || finalTrans === "") { finalTrans = 0; payload.trans_count = 0; }
+  }
   const missing = [];
   if (finalPosted === null || finalPosted === undefined || finalPosted === "") missing.push("Posted $");
   if (!finalBar && !ecom) missing.push("BAR Batch");
@@ -11578,12 +11747,15 @@ async function saveRow(orderId, btn) {
   else if (Math.abs(posted$) < 0.005) {
     const unmatchedOk = isUnmatchedPostingProcess() && /^\d{7}$/.test(barText);   // CB Unmatched Posting: a real 7-digit batch is fine at $0
     if (!/^0+$/.test(barText) && !unmatchedOk && !edmAlready) problems.push("BAR Batch must be 0 when Posted $ is 0");
-  } else if (!/^\d{7}$/.test(barText) || Number(barText) <= 0) {
-    problems.push("BAR Batch must be a 7-digit number when Posted $ is not 0");
+  } else {
+    // Manual Posted $ entered -> a 7-digit BAR Batch above 0 AND Trans Count above 0
+    if (!/^\d{7}$/.test(barText) || Number(barText) <= 0) problems.push("BAR Batch must be a 7-digit number above 0 when Manual Posted $ is entered");
+    if (!(Number(finalTrans) > 0)) problems.push("Trans Count must be greater than 0 when Manual Posted $ is entered");
   }
-  if (!ecom && !isUnmatchedPostingProcess() && !edmAlready && /^\d+$/.test(barText) && Number(barText) > 0 && !(Number(finalTrans) > 0)) {
-    problems.push("Trans Count must be greater than 0 when BAR Batch is greater than 0");
-  }
+  const finalExc = draft.exception_amount !== undefined ? draft.exception_amount : order.exception_amount;
+  if (finalExc !== null && finalExc !== undefined && finalExc !== "" && Number(parseCurrency(finalExc)) < 0) problems.push("Exception Amount $ can't be negative");
+  const final835 = draft.posted_835_amount !== undefined ? draft.posted_835_amount : order.posted_835_amount;
+  if (final835 !== null && final835 !== undefined && final835 !== "" && Number(parseCurrency(final835)) < 0) problems.push("835 Posted $ can't be negative");
   let finalComment = draft.poster_comment !== undefined ? draft.poster_comment : order.poster_comment;
   // Once Posting Status is Clarification, the row's own Poster Comment box is disabled and the
   // comment is typed manually in the Escalation Details popup instead (saved separately, via its
