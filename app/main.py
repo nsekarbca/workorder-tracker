@@ -81,6 +81,7 @@ _ADDED_COLUMNS = [
     ("work_orders", "not_posted_amount", "DOUBLE PRECISION"),
     ("work_orders", "offset_amount", "DOUBLE PRECISION"),
     ("work_orders", "posted_835_amount", "DOUBLE PRECISION"),
+    ("work_orders", "exception_amount", "DOUBLE PRECISION"),
     ("break_logs", "comment", "VARCHAR"),
     ("users", "photo", "TEXT"),
     ("users", "shift", "VARCHAR"),
@@ -7426,10 +7427,12 @@ def _pending_base(order):
 def _recalc_pending(order):
     base = _pending_base(order)
     if base is not None:
-        order.pending_amount = round(base - float(order.posted_amount or 0) - float(order.posted_835_amount or 0), 2)
+        # Manual Posted $ + 835 Posted $ + Exception Amount $ + Pending $ = Amount
+        order.pending_amount = round(base - float(order.posted_amount or 0) - float(order.posted_835_amount or 0)
+                                     - float(order.exception_amount or 0), 2)
 
 
-def _live_pending(order, live_posted_amount=None, live_posted_835_amount=None):
+def _live_pending(order, live_posted_amount=None, live_posted_835_amount=None, live_exception_amount=None):
     """Same formula as _recalc_pending, but using the browser's current (possibly still-unsaved)
     Posted $ / 835 Posted $ values when given, instead of the order's own stored ones — for the
     EOB not found reconciliation check, which very often runs before that row's own Save."""
@@ -7438,7 +7441,8 @@ def _live_pending(order, live_posted_amount=None, live_posted_835_amount=None):
         return None
     posted = float(order.posted_amount or 0) if live_posted_amount is None else float(live_posted_amount)
     posted_835 = float(order.posted_835_amount or 0) if live_posted_835_amount is None else float(live_posted_835_amount)
-    return round(base - posted - posted_835, 2)
+    exc = float(order.exception_amount or 0) if live_exception_amount is None else float(live_exception_amount)
+    return round(base - posted - posted_835 - exc, 2)
 
 
 def _dup_key(edm, run, ecom: bool) -> str:
@@ -8798,6 +8802,13 @@ def update_colleague_fields(
     # part of this update).
     final_posted_amount = payload_data.get("posted_amount", order.posted_amount)
     ecom_order = _is_ecom_process(order.process)
+    # Nothing posted manually (the whole Amount is 835 / Exception / escalated as Pending $):
+    # a blank BAR Batch / Trans Count is taken as 0, so the row saves without typing zeros.
+    if not ecom_order and final_posted_amount is not None and abs(float(final_posted_amount)) < 0.005:
+        if not str(payload_data.get("bar_batch", order.bar_batch) or "").strip():
+            payload_data["bar_batch"] = "0"
+        if payload_data.get("trans_count", order.trans_count) is None:
+            payload_data["trans_count"] = 0
     final_bar_batch = payload_data.get("bar_batch", order.bar_batch)
     final_trans_count = payload_data.get("trans_count", order.trans_count)
     missing_core = []
@@ -8840,11 +8851,14 @@ def update_colleague_fields(
             if bar_text not in ("0", "00", "0000000") and not unmatched_ok and not edm_already:
                 problems.append("BAR Batch must be 0 when Posted $ is 0")
         else:
+            # Manual Posted $ entered -> a 7-digit BAR Batch above 0 AND Trans Count above 0
             if not (bar_text.isdigit() and len(bar_text) == 7 and int(bar_text) > 0):
-                problems.append("BAR Batch must be a 7-digit number when Posted $ is not 0")
-        bar_positive = bar_text.isdigit() and int(bar_text) > 0
-        if bar_positive and not (final_trans_count and final_trans_count > 0) and not edm_already and "UNMATCHED" not in str(getattr(order.process, "name", "") or "").upper():   # CB Unmatched Posting / EDM already posted: Trans Count 0 is fine
-            problems.append("Trans Count must be greater than 0 when BAR Batch is greater than 0")
+                problems.append("BAR Batch must be a 7-digit number above 0 when Manual Posted $ is entered")
+            if not (final_trans_count and final_trans_count > 0):
+                problems.append("Trans Count must be greater than 0 when Manual Posted $ is entered")
+    final_exc = payload_data.get("exception_amount", order.exception_amount)
+    if final_exc is not None and float(final_exc) < 0:
+        problems.append("Exception Amount $ can't be negative")
     final_835 = payload_data.get("posted_835_amount", order.posted_835_amount)
     if final_835 is not None and float(final_835) < 0:
         problems.append("835 Posted $ can't be negative")
@@ -8856,13 +8870,26 @@ def update_colleague_fields(
             problems.append(f"The 835 details lines add up to {lines_total:.2f} but 835 Posted $ is {float(final_835):.2f} \u2014 open Details and fix the line amounts")
     pending_base = _pending_base(order)
     if pending_base is not None and final_status in ("Completed", "Clarification"):
-        pending_now = pending_base - float(final_posted_amount) - float(final_835 or 0)
+        pending_now = pending_base - float(final_posted_amount) - float(final_835 or 0) - float(final_exc or 0)
         final_comment = payload_data.get("poster_comment", order.poster_comment)
         comment_optional = "UNMATCHED" in str(getattr(order.process, "name", "") or "").upper()   # CB Unmatched Posting: comment not mandatory
         if abs(pending_now) >= 0.005 and not (final_comment or "").strip() and not comment_optional and not edm_already:
             problems.append("Poster Comment is required when Pending $ is not 0")
         if abs(pending_now) >= 0.005 and final_status == "Completed" and not edm_already and ((order.process.name if order.process else "") or "").strip().upper() == "EDM":
             problems.append("Posting Status can't be Completed while Pending $ is not 0")
+    # Raising an escalation: its amounts (EOB not found / Invoice Creation / Patient not found, every
+    # line and every other reason) add up to the order's Pending $.
+    if pending_base is not None and final_status == "Clarification" and not order.escalated \
+            and final_escalation_category in ESC_AMOUNT_SPLIT_CATEGORIES:
+        esc_det = db.query(models.EscalationDetail).filter(models.EscalationDetail.order_id == order.id).first()
+        if esc_det and esc_det.category == final_escalation_category:
+            dd = esc_det.data or {}
+            parts = [(esc_det.category, dd)] + [(q.get("category"), q.get("data") or {}) for q in (dd.get("_queue") or [])
+                                                if not q.get("line") and not q.get("from")]
+            esc_total = round(sum(_esc_amount_total(c, d) for c, d in parts if c in ESC_AMOUNT_SPLIT_CATEGORIES), 2)
+            pend_now = round(pending_base - float(final_posted_amount) - float(final_835 or 0) - float(final_exc or 0), 2)
+            if abs(esc_total - pend_now) >= 0.005:
+                problems.append(f"Escalation amounts add up to {esc_total:,.2f} but Pending $ is {pend_now:,.2f} \u2014 open the escalation Details and fix the amounts")
     if problems:
         raise HTTPException(status_code=400, detail="Cannot save \u2014 " + "; ".join(problems))
 
@@ -10433,7 +10460,10 @@ def _extra_view(item, order: models.WorkOrder, ex: dict, det):
     # has to match a real category exactly; the frontend derives the "(Line N)" display label from
     # v.track instead, for showing only, same as it already does for every other field here.
     v.escalation_category = ex.get("category")
-    v.escalation_detail = schemas.EscalationDetailOut(order_id=order.id, category=ex.get("category") or "", data=dict(ex.get("data") or {}), updated_at=det.updated_at)
+    data = dict(ex.get("data") or {})
+    if ex.get("from"):
+        data["_from"] = ex.get("from")              # escalated again from this resolved line
+    v.escalation_detail = schemas.EscalationDetailOut(order_id=order.id, category=ex.get("category") or "", data=data, updated_at=det.updated_at)
     v.onshore_status, v.onshore_team = ex.get("onshore_status"), ex.get("onshore_team")
     v.onshore_comment, v.onshore_tl_reply = ex.get("onshore_comment"), ex.get("onshore_tl_reply")
     sent = ex.get("onshore_sent_at")
@@ -11063,6 +11093,129 @@ def _event_cats(e) -> list:
     return list(allc) if allc else [e.category or "(none)"]
 
 
+def _find_done_index(dd: dict, track: str):
+    """Index in _done of the resolved line `track` ("<category>" or "<category>::<line>"); the latest match wins."""
+    base, sep, ls = (track or "").partition("::")
+    line = int(ls) if sep and ls.isdigit() else None
+    hit = None
+    for i, d in enumerate(dd.get("_done") or []):
+        if d.get("category") == base and (d.get("line") or None) == line:
+            hit = i
+    return hit
+
+
+def _line_label(x: dict) -> str:
+    return f"{x.get('category')} (Line {x.get('line')})" if x.get("line") else (x.get("category") or "")
+
+
+@app.post("/orders/{order_id}/escalation-line-mark", response_model=schemas.WorkOrderOut)
+def mark_escalation_line(
+    order_id: int,
+    payload: schemas.EscalationLineMark,
+    current_user: models.User = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The colleague ticks a resolved escalation line as completed - a reminder only, it changes nothing else."""
+    order = db.query(models.WorkOrder).filter(models.WorkOrder.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    _require_clarification_access(current_user, order)
+    det = db.query(models.EscalationDetail).filter(models.EscalationDetail.order_id == order_id).first()
+    dd = dict((det.data or {}) if det else {})
+    i = _find_done_index(dd, payload.track)
+    if i is None:
+        raise HTTPException(status_code=400, detail="That line hasn't been resolved yet")
+    done = [dict(x) for x in dd.get("_done") or []]
+    done[i]["marked"] = bool(payload.done)
+    done[i]["marked_by"] = current_user.full_name if payload.done else None
+    done[i]["marked_at"] = _work_today().isoformat() if payload.done else None
+    dd["_done"] = done
+    det.data = dd
+    flag_modified(det, "data")
+    db.commit()
+    db.refresh(order)
+    return order
+
+
+@app.post("/orders/{order_id}/escalation-reraise", response_model=schemas.WorkOrderOut)
+def reraise_escalation_line(
+    order_id: int,
+    payload: schemas.EscalationReraise,
+    current_user: models.User = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    A resolved line that the Team Lead says belongs to another category (e.g. EOB not found ->
+    "this goes to Invoice Creation"): the colleague escalates it again under the new category.
+    It's added as one more open line of the same escalation, so it goes to the Team Lead's
+    Escalation queue (and on to its team) like any other line. If every other line was already
+    resolved and the order had been handed back, the escalation is reopened and the order locks
+    again until this new line is resolved too.
+    """
+    order = db.query(models.WorkOrder).filter(models.WorkOrder.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    _require_clarification_access(current_user, order)
+    if order.submitted or order.posting_status == "Completed":
+        raise HTTPException(status_code=400, detail="This order is already completed")
+    category = payload.category
+    if category not in ESCALATION_CATEGORY_FIELDS:
+        raise HTTPException(status_code=400, detail=f"'{category}' can't be used here")
+    det = db.query(models.EscalationDetail).filter(models.EscalationDetail.order_id == order_id).first()
+    if not det or det.category != order.escalation_category:
+        raise HTTPException(status_code=400, detail="This order has no escalation lines to escalate again")
+    dd = dict(det.data or {})
+    i = _find_done_index(dd, payload.from_track)
+    if i is None:
+        raise HTTPException(status_code=400, detail="Only a resolved line can be escalated again")
+    done = [dict(x) for x in dd.get("_done") or []]
+    src = done[i]
+    if src.get("reraised_to"):
+        raise HTTPException(status_code=400, detail=f"This line was already escalated again as {src['reraised_to']}")
+
+    new_data = _build_esc_fields(category, payload.data or {}, order, current_user, extra=True)
+    new_data.pop("extra_lines", None)
+    missing = _esc_missing_required(category, new_data)
+    if missing:
+        raise HTTPException(status_code=400, detail="Required field(s) missing: " + ", ".join(missing))
+
+    # The new line gets its own number when the category is already on this escalation, so every
+    # line stays uniquely addressable (track "<category>::<line>").
+    queue = list(dd.get("_queue") or [])
+    used = {1} if det.category == category else set()
+    for x in queue + done:
+        if x.get("category") == category:
+            used.add(x.get("line") or 1)
+    entry = {"category": category, "data": new_data, "from": _line_label(src)}
+    if used:
+        entry["line"] = max(used) + 1
+    queue.append(entry)
+    src["reraised_to"] = _line_label(entry)
+    src["marked"] = True
+    src["marked_by"], src["marked_at"] = current_user.full_name, _work_today().isoformat()
+    dd["_queue"], dd["_done"] = queue, done
+    det.data = dd
+    flag_modified(det, "data")
+
+    if not order.escalated:
+        # Everything else was already resolved: reopen this escalation, back to the Team Lead.
+        ev = (db.query(models.EscalationEvent).filter(models.EscalationEvent.order_id == order.id)
+              .order_by(models.EscalationEvent.id.desc()).first())
+        if ev and ev.closed_date is not None and ev.category == det.category:
+            ev.closed_date, ev.ventra_comment, ev.resolved_by_name = None, None, None
+            order.issue_closed_date = None
+        else:
+            _open_escalation_event(db, order, current_user, dict(dd))
+        order.posting_status = "Clarification"
+        order.escalated = True
+        if order.timer_status == "running":
+            _finalize_timer(order, "paused")
+    order.last_edited_by = current_user.username
+    db.commit()
+    db.refresh(order)
+    return order
+
+
 @app.get("/orders/{order_id}/escalation-detail", response_model=Optional[schemas.EscalationDetailOut])
 def get_escalation_detail(
     order_id: int,
@@ -11106,7 +11259,7 @@ def save_escalation_detail(
     if not fields:
         raise HTTPException(status_code=400, detail=f"No detail form defined for escalation category '{category}'")
 
-    live_target = _live_pending(order, payload.live_posted_amount, payload.live_posted_835_amount)
+    live_target = _live_pending(order, payload.live_posted_amount, payload.live_posted_835_amount, payload.live_exception_amount)
     merged = _build_esc_fields(category, payload.data, order, current_user, live_pending=live_target)
     # One escalation can carry more than one reason (e.g. EOB not found AND Invoice Creation). The first is worked now;
     # the others wait in _queue and come up one by one as each is resolved. The escalation closes only after the last.
@@ -11148,13 +11301,13 @@ def save_escalation_detail(
     # Each line's own amount is already folded into its owning category's _esc_amount_total()
     # via that category's own extra_lines, so line sub-entries are excluded here to avoid double-counting.
     participants = [(category, merged)] + [(q["category"], q["data"]) for q in queue if not q.get("line")]
-    if live_target is not None and any(c == "EOB not found" for c, _ in participants):
+    if live_target is not None and any(c in ESC_AMOUNT_SPLIT_CATEGORIES for c, _ in participants):
         total = sum(_esc_amount_total(c, d) for c, d in participants if c in ESC_AMOUNT_SPLIT_CATEGORIES)
         target = float(live_target)
         if round(total - target, 2) != 0:
             raise HTTPException(
                 status_code=400,
-                detail=f"EOB not found + other reason amounts add up to ${total:,.2f}, but this order's Pending $ is ${target:,.2f}. Adjust the amounts so they match.",
+                detail=f"Escalation amounts add up to ${total:,.2f}, but this order's Pending $ is ${target:,.2f}. The escalation total is the Pending $ - adjust the amounts so they match.",
             )
 
     detail = db.query(models.EscalationDetail).filter(models.EscalationDetail.order_id == order_id).first()

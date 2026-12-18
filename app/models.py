@@ -295,7 +295,8 @@ class WorkOrder(Base):
 
     # --- P-Z: Colleague-filled fields ---
     posted_amount = Column(Float)         # P: Posted $ (EDM: "Manual Posted $")
-    posted_835_amount = Column(Float)     # EDM only: 835 Posted $ (Pending $ = Amount - Posted $ - 835 Posted $)
+    posted_835_amount = Column(Float)     # EDM only: 835 Posted $ (Pending $ = Amount - Posted $ - 835 Posted $ - Exception $)
+    exception_amount = Column(Float)      # Exception Amount $ (Gottlieb/Non-Ventra/Others) - not posted, not pending
     pending_amount = Column(Float)        # Q: Pending $
     bar_batch = Column(String)            # R: BAR Batch
     trans_count = Column(Integer)         # S: Trans Count

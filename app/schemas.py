@@ -282,6 +282,7 @@ class EscalationDetailSave(BaseModel):
     # check below only (never persisted to the order itself; that's the row's own Save).
     live_posted_amount: Optional[float] = None
     live_posted_835_amount: Optional[float] = None
+    live_exception_amount: Optional[float] = None
 
 
 class ReassignRequest(BaseModel):
@@ -353,6 +354,7 @@ class InventoryImportRow(BaseModel):
 class ColleagueUpdate(BaseModel):
     posted_amount: Optional[float] = None
     posted_835_amount: Optional[float] = None
+    exception_amount: Optional[float] = None
     pending_amount: Optional[float] = None
     bar_batch: Optional[str] = None
     trans_count: Optional[int] = None
@@ -369,6 +371,8 @@ class ColleagueUpdate(BaseModel):
 # end-of-day submission locks it for good.
 class TeamLeadCorrection(BaseModel):
     posted_amount: Optional[float] = None
+    posted_835_amount: Optional[float] = None
+    exception_amount: Optional[float] = None
     bar_batch: Optional[str] = None
     trans_count: Optional[int] = None
     posting_status: Optional[str] = None
@@ -442,6 +446,7 @@ class WorkOrderOut(BaseModel):
     offset_amount: Optional[float] = None
     posted_amount: Optional[float]
     posted_835_amount: Optional[float] = None
+    exception_amount: Optional[float] = None
     pending_amount: Optional[float]
     bar_batch: Optional[str]
     trans_count: Optional[int]
@@ -479,6 +484,17 @@ class WorkOrderOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class EscalationLineMark(BaseModel):
+    track: str = ""          # "<category>" or "<category>::<line>" of a resolved line
+    done: bool = True        # the colleague's own "completed" tick (a reminder only)
+
+
+class EscalationReraise(BaseModel):
+    from_track: str          # the resolved line the Team Lead sent elsewhere
+    category: str            # the new escalation category for it
+    data: dict = {}          # that category's manual fields (incl. its Poster Comment/Notes)
 
 
 class EscalationResolve(BaseModel):
