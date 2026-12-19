@@ -431,6 +431,7 @@ class WorkOrderOut(BaseModel):
     doc_count: Optional[int]
     def_doc_type: Optional[str]
     amount: Optional[float]
+    inv_last_edited_by: Optional[str] = None
     last_edited_by: Optional[str]
     description: Optional[str]
     division: Optional[str]

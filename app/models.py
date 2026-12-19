@@ -278,6 +278,7 @@ class WorkOrder(Base):
     def_doc_type = Column(String)         # J: Def Doc Type
     amount = Column(Float)                # K: Amount
     last_edited_by = Column(String)       # L: Last Edited By (auto-set on save)
+    inv_last_edited_by = Column(String)   # Last Edited By from the imported inventory file (shown in the Active Queue)
     description = Column(String)          # M
     division = Column(String)             # N
     deposit_date = Column(Date)           # O

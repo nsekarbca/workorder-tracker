@@ -82,6 +82,7 @@ _ADDED_COLUMNS = [
     ("work_orders", "offset_amount", "DOUBLE PRECISION"),
     ("work_orders", "posted_835_amount", "DOUBLE PRECISION"),
     ("work_orders", "exception_amount", "DOUBLE PRECISION"),
+    ("work_orders", "inv_last_edited_by", "VARCHAR"),
     ("break_logs", "comment", "VARCHAR"),
     ("users", "photo", "TEXT"),
     ("users", "shift", "VARCHAR"),
@@ -6288,7 +6289,10 @@ def save_posting_835(order_id: int, payload: dict, current_user: models.User = D
         raise HTTPException(status_code=403, detail="This order is locked")
     lines = payload.get("lines") or []
     if not lines:
-        raise HTTPException(status_code=400, detail="Add at least one line")
+        # "Clear all lines": the 835 form is emptied, so 835 Posted $ becomes 0 on the row's Save.
+        db.query(models.Posting835Line).filter_by(order_id=order_id).delete()
+        db.commit()
+        return {"lines": 0, "total": 0.0}
     clean, total = [], 0.0
     for i, ln in enumerate(lines, 1):
         vals = {k: str(ln.get(k) or "").strip() for k in ("exchange", "check_number_edm", "check_number_835", "payor_name")}
@@ -7507,6 +7511,7 @@ def _order_from_inventory_row(process_id, team_lead_id, received, row, username)
         not_posted=_tol(_parse_int, row.get("not_posted")),
         not_posted_amount=_tol(_parse_float, row.get("not_posted_amount")),
         offset_amount=_tol(_parse_float, row.get("offset_amount")),
+        inv_last_edited_by=(row.get("last_edited_by") or None),      # the inventory file's own Last Edited By
         last_edited_by=username,
     )
 
@@ -8871,6 +8876,9 @@ def update_colleague_fields(
         comment_optional = "UNMATCHED" in str(getattr(order.process, "name", "") or "").upper()   # CB Unmatched Posting: comment not mandatory
         if abs(pending_now) >= 0.005 and not (final_comment or "").strip() and not comment_optional:
             problems.append("Poster Comment is required when Pending $ is not 0")
+        if final_exc and abs(float(final_exc)) >= 0.005 and not (final_comment or "").strip() \
+                and not (abs(pending_now) >= 0.005 and not comment_optional):
+            problems.append("Poster Comment is required when Exception Amount $ is entered")
         if abs(pending_now) >= 0.005 and final_status == "Completed" and is_edm:
             problems.append("Posting Status can't be Completed while Pending $ is not 0")
     # Raising an escalation: its amounts (EOB not found / Invoice Creation / Patient not found, every
@@ -10930,7 +10938,7 @@ ESCALATION_CATEGORY_FIELDS = {
         ("docs", "Docs", "auto:doc_count"),
         ("def_doc_type", "Def Doc Type", "auto:def_doc_type"),
         ("amount", "Amount", "auto:amount"),
-        ("last_edited_by", "Last Edited By", "auto:last_edited_by"),
+        ("last_edited_by", "Last Edited By", "auto:inv_last_edited_by"),
         ("description", "Description", "auto:description"),
         ("division", "Division", "auto:division"),
         ("bar_batch_number", "Bar Batch#", "auto:bar_batch"),
@@ -11223,6 +11231,30 @@ def get_escalation_detail(
         raise HTTPException(status_code=404, detail="Order not found")
     _require_clarification_access(current_user, order)
     return db.query(models.EscalationDetail).filter(models.EscalationDetail.order_id == order_id).first()
+
+
+@app.delete("/orders/{order_id}/escalation-detail")
+def clear_escalation_detail(
+    order_id: int,
+    current_user: models.User = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """"Clear all" in the Escalation Details popup: removes the saved form (every line and every other
+    reason) before the order row is saved as an escalation. Not allowed once it's with the Team Lead,
+    or when some of its lines were already resolved."""
+    order = db.query(models.WorkOrder).filter(models.WorkOrder.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    _require_clarification_access(current_user, order)
+    if order.escalated or order.posting_status == "Completed":
+        raise HTTPException(status_code=400, detail="This escalation has already been sent - it can't be cleared")
+    det = db.query(models.EscalationDetail).filter(models.EscalationDetail.order_id == order_id).first()
+    if det and (det.data or {}).get("_done"):
+        raise HTTPException(status_code=400, detail="Some lines of this escalation are already resolved - it can't be cleared")
+    if det:
+        db.delete(det)
+        db.commit()
+    return {"cleared": True}
 
 
 @app.put("/orders/{order_id}/escalation-detail", response_model=schemas.EscalationDetailOut)
