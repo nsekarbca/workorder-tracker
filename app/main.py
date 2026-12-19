@@ -8835,15 +8835,11 @@ def update_colleague_fields(
     #     comment can be entered at all)
     bar_text = str(final_bar_batch or "").strip()
     problems = []
-    # EDM: Amount > 0, Manual Posted $ = 0, a 7-digit BAR Batch, Trans Count > 0 and Completed means the money was already
-    # posted under that BAR Batch. It saves, with Poster Comment defaulting to EDM_ALREADY_POSTED_NOTE.
-    edm_already = bool(
-        ((order.process.name if order.process else "") or "").strip().upper() == "EDM"
-        and order.amount is not None and float(order.amount) > 0 and abs(float(final_posted_amount)) < 0.005
-        and bar_text.isdigit() and len(bar_text) == 7 and int(bar_text) > 0
-        and final_trans_count is not None and final_status == "Completed")      # Trans Count may be 0 here
-    if edm_already and not str(payload_data.get("poster_comment", order.poster_comment) or "").strip():
-        payload_data["poster_comment"] = EDM_ALREADY_POSTED_NOTE
+    # EDM: Manual Posted $ = 0 with a real 7-digit BAR Batch is allowed (Trans Count may be 0 -
+    # the screen asks the colleague to confirm that). No Poster Comment is filled in by default.
+    is_edm = ((order.process.name if order.process else "") or "").strip().upper() == "EDM"
+    edm_already = bool(is_edm and abs(float(final_posted_amount)) < 0.005
+                       and bar_text.isdigit() and len(bar_text) == 7 and int(bar_text) > 0)
     if not ecom_order:
         if abs(float(final_posted_amount)) < 0.005:
             # CB Unmatched Posting: with Posted $ 0 the BAR Batch may also be a real 7-digit batch number
@@ -8873,9 +8869,9 @@ def update_colleague_fields(
         pending_now = pending_base - float(final_posted_amount) - float(final_835 or 0) - float(final_exc or 0)
         final_comment = payload_data.get("poster_comment", order.poster_comment)
         comment_optional = "UNMATCHED" in str(getattr(order.process, "name", "") or "").upper()   # CB Unmatched Posting: comment not mandatory
-        if abs(pending_now) >= 0.005 and not (final_comment or "").strip() and not comment_optional and not edm_already:
+        if abs(pending_now) >= 0.005 and not (final_comment or "").strip() and not comment_optional:
             problems.append("Poster Comment is required when Pending $ is not 0")
-        if abs(pending_now) >= 0.005 and final_status == "Completed" and not edm_already and ((order.process.name if order.process else "") or "").strip().upper() == "EDM":
+        if abs(pending_now) >= 0.005 and final_status == "Completed" and is_edm:
             problems.append("Posting Status can't be Completed while Pending $ is not 0")
     # Raising an escalation: its amounts (EOB not found / Invoice Creation / Patient not found, every
     # line and every other reason) add up to the order's Pending $.
