@@ -1980,7 +1980,7 @@ COLUMNS_STD.forEach(c => {
   if (c.k === "posted_amount") {
     COLUMNS_EDM.push({k:"posted_amount", label:"Manual Posted $", group:"col", currency:true});
     COLUMNS_EDM.push({k:"posted_835_amount", label:"835 Posted $", group:"col", currency:true});
-    COLUMNS_EDM.push({k:"exception_amount", label:"Exception Amount $ (Gottlieb/Non-Ventra/Others)", group:"col", currency:true});
+    COLUMNS_EDM.push({k:"exception_amount", label:"Exception Amount $ (Gottlieb/Non-Ventra/Others)", hdr:"Exception Amount $<br>(Gottlieb/Non-Ventra/Others)", group:"col", currency:true});
   } else COLUMNS_EDM.push(c);
 });
 
@@ -2019,7 +2019,7 @@ const COLUMNS_ECOM = [
   {k:"tat_days", label:"TAT", group:"tat"},
 ];
 // every column of either layout, for label look-ups (audit log etc.)
-const COLUMNS_ALL = COLUMNS_STD.concat(COLUMNS_ECOM.filter(c => !COLUMNS_STD.some(x => x.k === c.k)), [{k:"posted_835_amount", label:"835 Posted $", group:"col", currency:true}, {k:"exception_amount", label:"Exception Amount $ (Gottlieb/Non-Ventra/Others)", group:"col", currency:true}]);
+const COLUMNS_ALL = COLUMNS_STD.concat(COLUMNS_ECOM.filter(c => !COLUMNS_STD.some(x => x.k === c.k)), [{k:"posted_835_amount", label:"835 Posted $", group:"col", currency:true}, {k:"exception_amount", label:"Exception Amount $ (Gottlieb/Non-Ventra/Others)", hdr:"Exception Amount $<br>(Gottlieb/Non-Ventra/Others)", group:"col", currency:true}]);
 let COLUMNS = COLUMNS_STD;
 let VALUE_FILTER_FIELDS = [];
 let FILTER_FIELD_OPTIONS = [];
@@ -3121,7 +3121,7 @@ async function open835Modal(orderId) {
   p835Lines = [];
   document.getElementById("p835-summary").innerHTML =
     `<div><b>EDM</b> ${_esc(o.edm || "")}</div><div><b>Amount</b> ${formatCurrency(o.amount)}</div>` +
-    `<div><b>Manual Posted $</b> ${formatCurrency(manual)}</div><div><b>835 Posted $</b> ${formatCurrency(p835Total)}</div>`;
+    `<div><b>Manual Posted $</b> ${formatCurrency(manual)}</div><div><b>835 Posted $</b> <span id="p835-sum-835">${formatCurrency(p835Total)}</span></div>`;
   document.getElementById("p835-save-btn").style.display = p835Locked ? "none" : "inline-block";
   document.getElementById("p835-add-btn").style.display = p835Locked ? "none" : "inline-block";
   try {
@@ -3158,22 +3158,26 @@ function p835AddLine() {
 }
 function p835RemoveLine(i) { p835Lines.splice(i, 1); render835Lines(); }
 function p835UpdateTotal() {
+  // The lines' total is the 835 Posted $: shown live here and in the row's 835 Posted $ on Save.
   const t = Math.round(p835Lines.reduce((a, l) => a + _num(l.amount), 0) * 100) / 100;
-  const ok = Math.abs(t - p835Total) < 0.005;
   const el = document.getElementById("p835-total");
-  el.innerHTML = `Lines total <b>${formatCurrency(t)}</b> of 835 Posted $ <b>${formatCurrency(p835Total)}</b> &mdash; ` +
-    (ok ? `<span style="color:#15803d;">matches</span>` : `<span style="color:#c0392b;">${t < p835Total ? "remaining " + formatCurrency(p835Total - t) + " will be Pending $" : "over by " + formatCurrency(t - p835Total)}</span>`);
+  el.innerHTML = `835 Posted $ (lines total) <b>${formatCurrency(t)}</b>` +
+    (Math.abs(t - p835Total) >= 0.005 ? ` &mdash; <span style="color:#6a4fb3;">was ${formatCurrency(p835Total)}; the row updates on Save</span>` : "");
+  const sv = document.getElementById("p835-sum-835"); if (sv) sv.textContent = formatCurrency(t);
 }
 function close835Modal() { document.getElementById("p835-modal").style.display = "none"; p835OrderId = null; }
 async function save835Modal() {
   if (!p835OrderId) return;
   const linesTotal = Math.round(p835Lines.reduce((a, l) => a + _num(l.amount), 0) * 100) / 100;
-  if (linesTotal > p835Total + 0.005) { alert("The line amounts (" + formatCurrency(linesTotal) + ") are more than 835 Posted $ (" + formatCurrency(p835Total) + ")."); return; }
-  const short = Math.round((p835Total - linesTotal) * 100) / 100;
-  if (short > 0.005 && !confirm("The lines add up to " + formatCurrency(linesTotal) + ", which is " + formatCurrency(short) + " less than 835 Posted $ (" + formatCurrency(p835Total) + ").\n\nThe remaining " + formatCurrency(short) + " will be Pending $. Save?")) return;
+  const ordChk = currentOrders.find(x => x.id === p835OrderId);
+  if (ordChk) {      // the new 835 total can't push Pending $ below 0 once Manual Posted $ / Exception $ are counted
+    const dd = drafts[p835OrderId] || {}, base = pendingBase(ordChk);
+    const other = _num(dd.posted_amount !== undefined ? dd.posted_amount : ordChk.posted_amount) + _num(dd.exception_amount !== undefined ? dd.exception_amount : ordChk.exception_amount);
+    if (base !== null && linesTotal + other > base + 0.005) { alert("The 835 lines (" + formatCurrency(linesTotal) + ") plus Manual Posted $ and Exception Amount $ come to more than the order Amount (" + formatCurrency(base) + ")."); return; }
+  }
   const oid = p835OrderId;
   const lines = p835Lines.map(l => ({exchange: l.exchange, check_number_edm: l.chk_edm, check_number_835: l.chk_835, payor_name: l.payor, amount: parseCurrency(l.amount)}));
-  const res = await authFetch(`/orders/${p835OrderId}/posting-835`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({total: p835Total, lines})});
+  const res = await authFetch(`/orders/${p835OrderId}/posting-835`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({total: linesTotal, lines})});
   if (!res.ok) {
     let m = ""; try { m = (await res.json()).detail; } catch (_) { m = await res.text(); }
     alert("Couldn't save the 835 details: " + m); return;
@@ -9285,7 +9289,7 @@ function renderProductionGrid(orders) {
   orders = orders.slice(prodPage * PROD_PAGE_SIZE, (prodPage + 1) * PROD_PAGE_SIZE);
   let lastGroup = null;
   let html = "<table><thead><tr>";
-  cols.forEach(c => html += `<th class="${c.group}">${c.label}</th>`);
+  cols.forEach(c => html += `<th class="${c.group}">${c.hdr || c.label}</th>`);
   html += `<th class="col">Submitted At</th>`;
   const canEditProd = canEditProduction();
   if (canEditProd) html += `<th class="col">Edit</th>`;
@@ -10708,8 +10712,8 @@ function renderGrid(orders, onlyId) {
   if (canBulk) html += `<th class="col"><input type="checkbox" id="bulk-all" title="Select all shown" onchange="bulkAll(this.checked)" ${bulkVisible.length && bulkVisible.every(i => bulkSel.has(i)) ? "checked" : ""}></th>`;
   cols.forEach(c => {
     const arrow = aqSort.key === c.k ? (aqSort.dir === 1 ? " \u25b2" : " \u25bc") : "";
-    html += c.k === "time_taken" ? `<th class="${c.group}">${c.label}</th>`
-      : `<th class="${c.group}" style="cursor:pointer;" title="Click to sort" onclick="aqSortBy('${c.k}')">${c.label}${arrow}</th>`;
+    html += c.k === "time_taken" ? `<th class="${c.group}">${c.hdr || c.label}</th>`
+      : `<th class="${c.group}" style="cursor:pointer;" title="Click to sort" onclick="aqSortBy('${c.k}')">${c.hdr || c.label}${arrow}</th>`;
   });
   if (hasActionCol) html += `<th class="col">Action</th>`;
   html += "</tr></thead><tbody>";
@@ -10756,7 +10760,7 @@ function renderGrid(orders, onlyId) {
       if (c.k === "posting_status" && editable) {
         html += `<td><select class="cell-edit ${_statusCls(rawVal)}" data-id="${o.id}" data-field="posting_status" onchange="updateDraft(this)">`;
         const _lp = (isEdmProcess() && role === "colleague") ? livePending(o, drafts[o.id]) : null;
-        const _noComplete = _lp !== null && Math.abs(_lp) >= 0.005 && effectiveValue(o, "posted_amount") !== null && effectiveValue(o, "posted_amount") !== undefined && effectiveValue(o, "posted_amount") !== "" && !edmAlreadyCandidate(o, drafts[o.id]);
+        const _noComplete = _lp !== null && Math.abs(_lp) >= 0.005;
         POSTING_STATUS_OPTIONS.forEach(opt => {
           if (opt === "Completed" && _noComplete && rawVal !== "Completed") return;     // Pending $ left: can't be Completed
           html += `<option value="${opt}" ${opt === rawVal ? "selected" : ""}>${opt}</option>`;
@@ -10828,7 +10832,7 @@ function renderGrid(orders, onlyId) {
       if (c.k === "posted_835_amount" && editable) {
         const v835 = parseFloat(parseCurrency(String(rawVal || "0")));
         html += `<td><input class="cell-edit num" data-id="${o.id}" data-field="posted_835_amount" data-currency="1" value="${rawVal === "" ? "" : formatCurrency(rawVal)}" onchange="updateDraft(this)">` +
-          (v835 > 0 ? ` <a href="#" class="clarification-link" onclick="open835Modal(${o.id}); return false;">\ud83d\udccb Details</a>` : "") + `</td>`;
+          ` <a href="#" class="clarification-link" onclick="open835Modal(${o.id}); return false;">\ud83d\udccb Details</a></td>`;      // always shown: the lines' total fills 835 Posted $
         return;
       }
 
@@ -11661,7 +11665,7 @@ function updateDraft(input) {
     // EDM: 835 Posted $ filled in automatically from Manual Posted $ -> open the 835 form for its lines
     autoOpen = role === "colleague" && isEdmProcess() && field === "posted_amount" && target === "posted_835_amount" && _num(drafts[id].posted_835_amount) > 0;
   }
-  if (role === "colleague" && isEdmProcess() && field !== "poster_comment" && field !== "posted_835_amount" && orderForDraft) {
+  if (false) {      // EDM "already posted": no default Poster Comment any more
     const d = drafts[id], cur = d.poster_comment !== undefined ? d.poster_comment : orderForDraft.poster_comment;
     if (edmAlreadyPosted(orderForDraft, d)) {
       if (!String(cur || "").trim()) { d.poster_comment = EDM_ALREADY_NOTE; edmAutoNote.add(id); }
@@ -11739,9 +11743,10 @@ async function saveRow(orderId, btn) {
     return;
   }
 
-  const edmAlready = edmAlreadyPosted(order, draft);
   const posted$ = Number(parseCurrency(finalPosted));
   const barText = String(finalBar || "").trim();
+  // EDM: Manual Posted $ 0 with a real 7-digit BAR Batch is allowed (confirmed below when Trans Count is 0)
+  const edmAlready = isEdmProcess() && Math.abs(posted$) < 0.005 && /^\d{7}$/.test(barText) && Number(barText) > 0;
   const problems = [];
   if (ecom) { /* ECOM has no BAR Batch rules */ }
   else if (Math.abs(posted$) < 0.005) {
@@ -11778,10 +11783,10 @@ async function saveRow(orderId, btn) {
   }
   const pend$ = livePending(order, draft);
   if (pend$ !== null && (finalStatus === "Completed" || finalStatus === "Clarification")
-      && Math.abs(pend$) >= 0.005 && !String(finalComment || "").trim() && !isUnmatchedPostingProcess() && !edmAlready) {
+      && Math.abs(pend$) >= 0.005 && !String(finalComment || "").trim() && !isUnmatchedPostingProcess()) {
     problems.push("Poster Comment is required when Pending $ is not 0");
   }
-  if (isEdmProcess() && !edmAlready && pend$ !== null && Math.abs(pend$) >= 0.005 && finalStatus === "Completed") {
+  if (isEdmProcess() && pend$ !== null && Math.abs(pend$) >= 0.005 && finalStatus === "Completed") {
     problems.push("Posting Status can't be Completed while Pending $ is not 0");
   }
   if (problems.length) {
@@ -11789,13 +11794,12 @@ async function saveRow(orderId, btn) {
     resetBtn();
     return;
   }
-  if (edmAlready) {
-    if (!String(finalComment || "").trim()) payload.poster_comment = EDM_ALREADY_NOTE;
-    if (!confirm("Amount " + formatCurrency(Number(order.amount)) + " is already posted under BAR Batch " + barText + " (Manual Posted $ is 0).\n\nPoster Comment: " + (String(finalComment || "").trim() || EDM_ALREADY_NOTE) + "\n\nSave this order as Completed?")) {
-      resetBtn();
-      return;
-    }
-  } else if (isEdmProcess() && pend$ !== null && Math.abs(pend$) >= 0.005 &&
+  if (edmAlready && !(Number(finalTrans) > 0) &&
+      !confirm("Manual Posted $ is 0, BAR Batch is " + barText + " and Trans Count is 0.\n\nSave this order?")) {
+    resetBtn();
+    return;
+  }
+  if (isEdmProcess() && pend$ !== null && Math.abs(pend$) >= 0.005 &&
       !confirm("Pending $ of " + formatCurrency(pend$) + " remains on this order.\n\nSave anyway?")) {
     resetBtn();
     return;
