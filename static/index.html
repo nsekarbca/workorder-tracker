@@ -72,7 +72,7 @@
   table { border-collapse: separate; border-spacing: 0; width: 100%; background: white; font-size: 12px; }
   th, td { border-right: 1px solid #ddd; border-bottom: 1px solid #ddd; padding: 6px 8px; text-align: left; white-space: nowrap; }
   th:first-child, td:first-child { border-left: 1px solid #ddd; }
-  thead th { border-top: 1px solid #ddd; position: sticky; top: 0; z-index: 2; background: var(--navy); color: white; }
+  thead th { border-top: 1px solid #ddd; position: sticky; top: 0; z-index: 2; background: var(--navy); color: white; text-align: center; vertical-align: middle; }
   .pf-card { flex-direction:column; gap:12px; margin-bottom:12px; background:#fff; border:1px solid #dde3ee; border-top:3px solid #f26a21; border-radius:10px; padding:14px 16px; box-shadow:0 1px 4px rgba(0,57,138,.08); }
   .pf-grid { display:grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap:12px 16px; align-items:start; }
   .pf-field { display:flex; flex-direction:column; gap:4px; min-width:0; }
@@ -768,6 +768,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
         <button class="action-btn" id="share-btn" style="display:none;" onclick="toggleShareMode()">Share Orders</button>
         <label id="active-tl-label" style="display:none; font-size:14px;">Team Lead <select id="active-team-lead" onchange="renderGrid(currentOrders)"></select></label>
         <button class="action-btn" onclick="loadOrders()">Refresh</button>
+        <button class="action-btn" id="aq-export-btn" onclick="exportActiveQueue()" title="Export the rows shown (with the current filter and sorting) to Excel">Export Excel</button>
         <span id="aq-controls" style="display:inline-flex; gap:6px; align-items:center; flex-wrap:wrap;">
           <select id="aq-col" onchange="renderGrid(currentOrders)" title="Field to search in" style="padding:6px;"></select>
           <input id="aq-search" placeholder="Type value to filter&hellip;" oninput="renderGrid(currentOrders)" style="width:170px; padding:6px;">
@@ -1731,6 +1732,8 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
     <div id="ecd-other-reasons" class="form-grid"></div>
     <div style="margin-top:14px;">
       <button class="action-btn" id="ecd-save-btn" onclick="saveEscalationCategoryDetail()">Save</button>
+      <button class="action-btn" id="ecd-clear-first-btn" style="background:#6a4fb3;" onclick="ecdClearFirstLine()" title="Empty the fields of the first line above">Clear first line</button>
+      <button class="action-btn" id="ecd-clear-btn" style="background:var(--red);" onclick="ecdClearAll()" title="Remove every line and every other reason of this form">Clear all</button>
       <button class="action-btn" style="background:#888;" onclick="closeEscalationCategoryModal()">Cancel</button>
     </div>
   </div>
@@ -1743,6 +1746,7 @@ td.not-started{color:#9aa3b2;background:#eceff3;opacity:.75;user-select:none;poi
     <div style="overflow-x:auto;"><table id="p835-lines" style="width:100%; border-collapse:collapse;"></table></div>
     <div style="margin-top:10px; display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
       <button class="action-btn" id="p835-add-btn" style="background:#1c7ed6;" onclick="p835AddLine()">+ Add row</button>
+      <button class="action-btn" id="p835-clear-btn" style="background:#888;" onclick="p835ClearAll()" title="Empty every line; on Save, 835 Posted $ becomes the new total">Clear all lines</button>
       <span id="p835-total" style="font-size:13px;"></span>
     </div>
     <div style="margin-top:14px;">
@@ -1955,6 +1959,7 @@ const COLUMNS_STD = [
   {k:"doc_count", label:"Doc", group:"inv"},
   {k:"def_doc_type", label:"Def Doc Type", group:"inv"},
   {k:"amount", label:"Amount", group:"inv", currency:true},
+  {k:"inv_last_edited_by", label:"Last Edited By", group:"inv"},
   {k:"description", label:"Description", group:"inv"},
   {k:"division", label:"Division", group:"inv"},
   {k:"deposit_date", label:"Deposit Date", group:"inv"},
@@ -2173,7 +2178,7 @@ const ESCALATION_CATEGORY_FIELDS = {
     ["docs", "Docs", "auto:doc_count"],
     ["def_doc_type", "Def Doc Type", "auto:def_doc_type"],
     ["amount", "Amount", "auto:amount"],
-    ["last_edited_by", "Last Edited By", "auto:last_edited_by"],
+    ["last_edited_by", "Last Edited By", "auto:inv_last_edited_by"],
     ["description", "Description", "auto:description"],
     ["division", "Division", "auto:division"],
     ["bar_batch_number", "Bar Batch#", "auto:bar_batch"],
@@ -3124,6 +3129,7 @@ async function open835Modal(orderId) {
     `<div><b>Manual Posted $</b> ${formatCurrency(manual)}</div><div><b>835 Posted $</b> <span id="p835-sum-835">${formatCurrency(p835Total)}</span></div>`;
   document.getElementById("p835-save-btn").style.display = p835Locked ? "none" : "inline-block";
   document.getElementById("p835-add-btn").style.display = p835Locked ? "none" : "inline-block";
+  document.getElementById("p835-clear-btn").style.display = p835Locked ? "none" : "inline-block";
   try {
     const res = await authFetch(`/orders/${orderId}/posting-835`);
     if (res.ok) {
@@ -3148,7 +3154,7 @@ function render835Lines(o) {
       `<td style="${cell}">${inp(i, "exchange", 110)}</td><td style="${cell}">${inp(i, "chk_edm", 140)}</td><td style="${cell}">${inp(i, "chk_835", 150)}</td><td style="${cell}">${inp(i, "amount", 90)}</td>` +
       `<td style="${cell} min-width:260px; font-size:12px; white-space:normal; overflow-wrap:anywhere;">${_esc(o.description || "")}</td><td style="${cell} white-space:nowrap; min-width:92px;">${_esc(_p835Fmt(o.deposit_date))}</td><td style="${cell}">${inp(i, "payor", 150)}</td>` +
       `<td style="${cell}">${worked}</td><td style="${cell} font-size:12px;">${l.updated ? _esc(_p835D(l.updated)) : "on save"}</td>` +
-      `<td style="${cell}">${(p835Locked || p835Lines.length < 2) ? "" : `<button class="action-btn" style="background:var(--red); padding:2px 8px;" onclick="p835RemoveLine(${i})">✕</button>`}</td></tr>`).join("") + "</tbody>";
+      `<td style="${cell}">${p835Locked ? "" : `<button class="action-btn" style="background:var(--red); padding:2px 8px;" title="Clear this line" onclick="p835RemoveLine(${i})">✕</button>`}</td></tr>`).join("") + "</tbody>";
   p835UpdateTotal();
 }
 function p835AddLine() {
@@ -3156,7 +3162,14 @@ function p835AddLine() {
   p835Lines.push({exchange: "", chk_edm: "", chk_835: "", amount: rest ? formatCurrency(rest) : "", payor: "", updated: null});
   render835Lines();
 }
-function p835RemoveLine(i) { p835Lines.splice(i, 1); render835Lines(); }
+const _p835Blank = () => ({exchange: "", chk_edm: "", chk_835: "", amount: "", payor: "", updated: null});
+function p835RemoveLine(i) { p835Lines.splice(i, 1); if (!p835Lines.length) p835Lines.push(_p835Blank()); render835Lines(); }
+function p835ClearAll() {
+  if (!confirm("Clear every line of this 835 form? Click Save to keep the change (835 Posted $ then becomes $0.00).")) return;
+  p835Lines = [_p835Blank()];
+  render835Lines();
+}
+const _p835Empty = l => !String(l.exchange || "").trim() && !String(l.chk_edm || "").trim() && !String(l.chk_835 || "").trim() && !String(l.payor || "").trim() && !_num(l.amount);
 function p835UpdateTotal() {
   // The lines' total is the 835 Posted $: shown live here and in the row's 835 Posted $ on Save.
   const t = Math.round(p835Lines.reduce((a, l) => a + _num(l.amount), 0) * 100) / 100;
@@ -3176,7 +3189,7 @@ async function save835Modal() {
     if (base !== null && linesTotal + other > base + 0.005) { alert("The 835 lines (" + formatCurrency(linesTotal) + ") plus Manual Posted $ and Exception Amount $ come to more than the order Amount (" + formatCurrency(base) + ")."); return; }
   }
   const oid = p835OrderId;
-  const lines = p835Lines.map(l => ({exchange: l.exchange, check_number_edm: l.chk_edm, check_number_835: l.chk_835, payor_name: l.payor, amount: parseCurrency(l.amount)}));
+  const lines = p835Lines.filter(l => !_p835Empty(l)).map(l => ({exchange: l.exchange, check_number_edm: l.chk_edm, check_number_835: l.chk_835, payor_name: l.payor, amount: parseCurrency(l.amount)}));
   const res = await authFetch(`/orders/${p835OrderId}/posting-835`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({total: linesTotal, lines})});
   if (!res.ok) {
     let m = ""; try { m = (await res.json()).detail; } catch (_) { m = await res.text(); }
@@ -10557,6 +10570,27 @@ function effectiveValue(o, field) {
   return o[field];
 }
 
+// Active Queue -> Excel: the columns and rows currently shown (filter, sorting and Team Lead choice applied).
+function exportActiveQueue() {
+  if (viewMode !== "active") return;
+  const cols = visibleColumns();
+  let rows = aqApply(currentOrders || [], cols);
+  const sel = document.getElementById("active-team-lead");
+  if (tlAllTeams() && sel && sel.value) rows = rows.filter(o => tlName(o) === sel.value);
+  if (!rows.length) { alert("Nothing to export."); return; }
+  const val = (o, c) => {
+    if (c.k === "team_lead_name") return tlName(o);
+    if (c.k === "time_taken") return _formatDuration(_timeTakenSeconds(o));
+    if (c.k === "tat_days") { const t = tatValue(o); return t ? t.n : ""; }
+    const v = o[c.k];
+    if (v === null || v === undefined) return "";
+    return c.currency ? v : fmtCell(c.k, v);
+  };
+  const q = v => `"${String(v).replace(/"/g, '""')}"`;
+  const csv = [cols.map(c => q(c.label)).join(",")].concat(rows.map(o => cols.map(c => q(val(o, c))).join(","))).join("\n");
+  saveCsvAsXlsx(csv, `active_queue_${new Date().toISOString().slice(0, 10)}.csv`);
+}
+
 function visibleColumns() {
   syncColumns();
   if (role === "colleague") {
@@ -11158,6 +11192,8 @@ async function openEscalationCategoryModal(orderId, category) {
   });
   container.innerHTML = html;
   document.getElementById("ecd-save-btn").style.display = isLocked ? "none" : "inline-block";
+  document.getElementById("ecd-clear-btn").style.display = isLocked ? "none" : "inline-block";
+  document.getElementById("ecd-clear-first-btn").style.display = isLocked ? "none" : "inline-block";
 
   // More than one reason on the same escalation (e.g. EOB not found AND Invoice Creation): ticked reasons wait their turn
   // and the escalation closes only after every one of them is resolved. Rendered in its own container, below the
@@ -11349,6 +11385,33 @@ async function ecdSubmitReraise(btn) {
     body: JSON.stringify({ from_track: sel.dataset.track, category, data }),
   });
   if (!(await _ecdAfterChange(res))) btn.disabled = false;
+}
+
+// Escalation Details: clear the first line's typed fields (each extra line has its own ✕).
+function ecdClearFirstLine() {
+  document.querySelectorAll('#ecd-fields [data-key]').forEach(el => { if (!el.disabled) el.value = ""; });
+  ecdLinesTotal();
+}
+// Escalation Details: clear everything - the saved form too - before the order row is saved.
+async function ecdClearAll() {
+  if (!escalationDetailOrderId) return;
+  if (!confirm("Clear this whole form - every line and every other reason? Anything already saved in it is removed too.")) return;
+  const res = await authFetch(`/orders/${escalationDetailOrderId}/escalation-detail`, {method: "DELETE"});
+  if (!res.ok) {
+    let m = ""; try { m = (await res.json()).detail; } catch (_) { m = await res.text(); }
+    alert("Couldn't clear: " + m); return;
+  }
+  ecdClearFirstLine();
+  document.getElementById("ecd-lines").innerHTML = "";
+  (escalationDetailOthers || []).forEach((c, i) => {
+    const cb = document.getElementById(`ecx-on-${i}`); if (cb) cb.checked = false;
+    const box = document.getElementById(`ecx-box-${i}`);
+    if (box) { box.style.display = "none"; box.querySelectorAll("input, select, textarea").forEach(el => { el.value = ""; }); }
+    const ln = document.getElementById(`ecx-lines-${i}`); if (ln) ln.innerHTML = "";
+  });
+  const o = (currentOrders || []).find(x => x.id === escalationDetailOrderId);
+  if (o) o.escalation_detail = null;
+  ecdLinesTotal();
 }
 
 function closeEscalationCategoryModal() {
@@ -11785,6 +11848,11 @@ async function saveRow(orderId, btn) {
   if (pend$ !== null && (finalStatus === "Completed" || finalStatus === "Clarification")
       && Math.abs(pend$) >= 0.005 && !String(finalComment || "").trim() && !isUnmatchedPostingProcess()) {
     problems.push("Poster Comment is required when Pending $ is not 0");
+  }
+  if ((finalStatus === "Completed" || finalStatus === "Clarification") && finalExc !== null && finalExc !== undefined && finalExc !== ""
+      && Math.abs(Number(parseCurrency(finalExc))) >= 0.005 && !String(finalComment || "").trim()
+      && !problems.includes("Poster Comment is required when Pending $ is not 0")) {
+    problems.push("Poster Comment is required when Exception Amount $ is entered");
   }
   if (isEdmProcess() && pend$ !== null && Math.abs(pend$) >= 0.005 && finalStatus === "Completed") {
     problems.push("Posting Status can't be Completed while Pending $ is not 0");
